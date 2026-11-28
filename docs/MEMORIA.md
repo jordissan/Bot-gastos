@@ -18,6 +18,13 @@
 
 ---
 
+## 2026-11-28 — El icono «</>» de Telegram tapaba el primer monto (v28.7.1)
+
+**Hallazgo (captura de Jordi):** Telegram iOS pinta un icono «</>» en la esquina superior derecha de todo bloque `<pre>` y se encimaba con el monto del primer gasto.
+**Decisión:** primer renglón de la tabla = encabezado corto «Fecha  Concepto», sin nada a la derecha. Además sirve de encabezado de columnas. Regla para cualquier bloque monoespaciado futuro: el primer renglón no lleva nada en sus últimos ~12 caracteres.
+
+---
+
 ## 2026-11-28 — Listados de gastos como tabla alineada (v28.6.0)
 
 **Pedido de Jordi:** la respuesta a «¿cómo vamos en ENE27?» se veía desordenada: renglones «• Comercio $monto · DD/NOV/26» que se partían en el iPhone y no alineaban. Además decía «12 gastos» y solo listaba 8.

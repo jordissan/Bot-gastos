@@ -4853,7 +4853,7 @@ def _fecha_tabla(fecha: str, con_anio: bool) -> str:
     return f"{d.day:02d}/{MESES_ESP[d.month]}"
 
 def _tabla_gastos(items, total=None, etiqueta_total="Total", n_total=None,
-                  ancho=TABLA_ANCHO) -> str:
+                  ancho=TABLA_ANCHO, encabezado=True) -> str:
     """Tabla monoespaciada de gastos: fecha · concepto · monto, alineados.
     items: lista de (concepto, monto, fecha_iso). Devuelve texto plano (sin escapar):
     envolverlo en <pre> (HTML) o ``` (Markdown). Cabe en ~30 columnas para que en
@@ -4870,7 +4870,9 @@ def _tabla_gastos(items, total=None, etiqueta_total="Total", n_total=None,
     w_monto = max(len(x) for x in montos)  # el total puede invadir la columna de concepto
     w_fecha = len(_fecha_tabla("2000-01-01", con_anio))
     w_nombre = max(6, ancho - w_fecha - w_monto - 2)
-    filas = []
+    # Encabezado con el lado derecho vacío: ahí Telegram pinta el icono «</>»
+    # del bloque de código, que tapaba el monto del primer gasto.
+    filas = ["Fecha".ljust(w_fecha) + " Concepto"] if encabezado else []
     for (c, _, f), m_s in zip(items, montos):
         filas.append(f"{_fecha_tabla(f, con_anio)} {_trunc(c, w_nombre).ljust(w_nombre)} {m_s.rjust(w_monto)}")
     if n_total and n_total > len(items):

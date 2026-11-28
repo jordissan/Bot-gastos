@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-11-28 — v28.7.1: el icono «</>» ya no tapa el primer monto
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-kovt9n` → PR a main |
+| Tests | ✅ 82/82 |
+
+- En la tabla de gastos, Telegram iOS pinta su icono «</>» arriba a la derecha del bloque y se encimaba con el primer monto (captura de Jordi). Ahora el primer renglón es el encabezado «Fecha  Concepto», libre a la derecha.
+- La tabla de 30 columnas cabe sin partirse en el iPhone (confirmado en la captura).
+- [ ] Tras el deploy: «¿cómo va ENE27?» y ver que el icono quede sobre espacio vacío.
+
+---
+
 ## 2026-11-28 — v28.7.0: comandos en lenguaje natural
 
 | Item | Estado |
