@@ -520,7 +520,7 @@ class TestTablaGastos:
             assert len(linea) <= bot.TABLA_ANCHO, linea
 
     def test_columnas_alineadas(self):
-        filas = bot._tabla_gastos(self.ITEMS).splitlines()
+        filas = bot._tabla_gastos(self.ITEMS, encabezado=False).splitlines()
         assert len({len(f) for f in filas}) == 1          # mismo ancho → montos alineados
         assert filas[0].startswith("26/NOV Temu")
         assert filas[0].endswith("$451")
@@ -531,8 +531,14 @@ class TestTablaGastos:
         assert t.splitlines()[-1].startswith("Total") and t.endswith("$2,131")
 
     def test_varios_anios_muestra_anio(self):
-        t = bot._tabla_gastos([("A", 1, "2025-12-31"), ("B", 2, "2026-01-01")])
+        t = bot._tabla_gastos([("A", 1, "2025-12-31"), ("B", 2, "2026-01-01")], encabezado=False)
         assert t.startswith("31/12/25")
+
+    def test_encabezado_deja_libre_la_esquina(self):
+        # Telegram pinta el icono «</>» arriba a la derecha del bloque: el primer
+        # renglón no debe llevar nada en esa zona.
+        primera = bot._tabla_gastos(self.ITEMS).splitlines()[0]
+        assert primera.startswith("Fecha") and len(primera) <= bot.TABLA_ANCHO - 12
 
     def test_html_escapa(self):
         h = bot._tabla_html([("A&B <x>", 10, "2026-11-01")])
