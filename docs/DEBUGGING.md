@@ -17,6 +17,10 @@ Antes de investigar cualquier fallo, verificar estas 4 cosas en los logs de Rend
 
 ---
 
+## Consultas: tabla con «|» debajo del bloque de código
+- **Causa:** el LLM escribe tablas Markdown que Telegram no pinta.
+- **Solución (v28.12.0):** el prompt lo prohíbe y `_limpiar_tablas_md` borra las filas `| … |` y las `**`. Si reaparece, revisar que la respuesta pase por `_limpiar_tablas_md` en `responder_consulta_groq`.
+
 ## Problemas de deploy / arranque
 
 ### El bot no responde a ningún mensaje

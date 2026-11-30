@@ -1889,7 +1889,7 @@ def ejecutar_consulta_finanzas(plan: dict) -> dict:
             if pr:
                 res["por_categoria"][pr] = res["por_categoria"].get(pr, 0) + monto
             todos.append((concepto, monto, fecha, anio))
-            res["gastos_raw"].append({"concepto": concepto, "monto": monto, "fecha": fecha,
+            res["gastos_raw"].append({"concepto": concepto, "monto": monto, "fecha": fecha, "presupuesto": pr or "",
                                       "notion_id": g.get("id", "").replace("-", "")})
     elif fecha_desde or fecha_hasta:
         # ── Ruta por fecha real ──────────────────────────────────────────
@@ -1927,7 +1927,7 @@ def ejecutar_consulta_finanzas(plan: dict) -> dict:
             if pr:
                 res["por_categoria"][pr] = res["por_categoria"].get(pr, 0) + monto
             todos.append((concepto, monto, fecha, dia))
-            res["gastos_raw"].append({"concepto": concepto, "monto": monto, "fecha": fecha,
+            res["gastos_raw"].append({"concepto": concepto, "monto": monto, "fecha": fecha, "presupuesto": pr or "",
                                       "notion_id": g.get("id", "").replace("-", "")})
     else:
         # ── Ruta por ciclo de mes (comportamiento original) ──────────────
@@ -1964,7 +1964,7 @@ def ejecutar_consulta_finanzas(plan: dict) -> dict:
                 if pr:
                     res["por_categoria"][pr] = res["por_categoria"].get(pr, 0) + monto
                 todos.append((concepto, monto, fecha, mes))
-                res["gastos_raw"].append({"concepto": concepto, "monto": monto, "fecha": fecha,
+                res["gastos_raw"].append({"concepto": concepto, "monto": monto, "fecha": fecha, "presupuesto": pr or "",
                                           "notion_id": g.get("id", "").replace("-", "")})
 
     res["top"] = sorted(todos, key=lambda x: x[1], reverse=True)[:8]
@@ -3202,6 +3202,9 @@ CAMPOS:
             "titulo": "🧾 " + " · ".join([periodo] + filtros + [f"{n} gasto" + ("" if n == 1 else "s")]),
             "items": [(g["concepto"], g["monto"], g["fecha"]) for g in res["gastos_raw"]],
             "total": res["total"], "n_total": n,
+            "por_categoria": [(g["concepto"], g["monto"], g["fecha"], g.get("presupuesto", ""))
+                              for g in res["gastos_raw"]],
+            "totales_cat": res.get("por_categoria") or {},
         }
     elif getattr(datos, "lista", None):
         lista = {"titulo": datos.titulo, "items": datos.lista,
@@ -3209,16 +3212,19 @@ CAMPOS:
 
     if lista:
         regla_formato = (
-            "- La lista de gastos y el total YA se muestran en una tabla aparte, justo antes de tu texto. "
-            "NO la repitas, NO hagas bullets ni enumeres conceptos uno por uno.\n"
-            "- Escribe solo 1 o 2 frases cortas de comentario útil (qué pesa más, alguna observación). "
-            "Máximo 200 caracteres. Sin encabezados.")
+            "- La lista de gastos (agrupada por categoría, con sus totales) y el total general YA se "
+            "muestran en un bloque aparte, justo antes de tu texto. NO la repitas, NO hagas bullets ni "
+            "enumeres conceptos o categorías uno por uno.\n"
+            "- PROHIBIDO escribir tablas (nada de «| columna | columna |») y negritas.\n"
+            "- Escribe UNA sola frase de comentario útil (qué pesa más, alguna observación). "
+            "Máximo 160 caracteres. Sin encabezados.")
     else:
         regla_formato = (
             "- Si los datos son un agregado o resumen (una sola cifra, ranking de categorías, comparativa), "
             "responde en 2-3 oraciones fluidas, sin bullets.\n"
             "- Si hay una lista de varios renglones (categorías, meses, tarjetas), usa un renglón corto por "
-            "elemento: «• Nombre: $monto». Sin fechas largas ni texto extra en el renglón.")
+            "elemento: «• Nombre: $monto». Sin fechas largas ni texto extra en el renglón.\n"
+            "- PROHIBIDO escribir tablas (nada de «| columna | columna |»).")
 
     # La conversación reciente solo sirve para el TONO y la continuidad («sí, y en
     # restaurantes fue…»); las cifras salen únicamente de `datos` (ver REGLA CRÍTICA).
@@ -3239,12 +3245,17 @@ REGLAS DE FORMATO:
 
 REGLA CRÍTICA: responde ÚNICAMENTE con los datos mostrados arriba. PROHIBIDO usar información de mensajes anteriores, inventar cifras o mencionar meses/gastos que no aparezcan en esos datos. Si los datos dicen "Sin gastos que coincidan", dilo tal cual — no menciones otros meses ni datos de turnos previos."""
 
-    respuesta = await asyncio.to_thread(groq_completar, prompt_resp, 400)
+    respuesta = _limpiar_tablas_md(await asyncio.to_thread(groq_completar, prompt_resp, 400))
     if res.get("gastos_raw"):
         mem_set_results(user_id, res["gastos_raw"], plan)
 
     if lista:
-        tabla = _tabla_html(lista["items"], total=lista["total"], n_total=lista["n_total"])
+        if lista.get("por_categoria"):
+            t = _tabla_por_categoria(lista["por_categoria"], total=lista["total"],
+                                     n_total=lista["n_total"], totales_cat=lista.get("totales_cat"))
+            tabla = f"<pre>{html.escape(t)}</pre>" if t else ""
+        else:
+            tabla = _tabla_html(lista["items"], total=lista["total"], n_total=lista["n_total"])
         msg = f"<b>{html.escape(lista['titulo'])}</b>\n{tabla}"
         if respuesta:
             msg += f"\n{html.escape(respuesta.strip())}"
@@ -5649,6 +5660,49 @@ def _tabla_gastos(items, total=None, etiqueta_total="Total", n_total=None,
         w_t = max(w_monto, len(total_s))
         filas.append(f"{etiqueta_total[:ancho_real - w_t - 1].ljust(ancho_real - w_t)}{total_s.rjust(w_t)}")
     return "\n".join(filas)
+
+def _tabla_por_categoria(items, total=None, n_total=None, totales_cat=None, ancho=TABLA_ANCHO) -> str:
+    """Un solo bloque monoespaciado con los gastos agrupados por categoría (presupuesto):
+    subtítulo «Despensa · $834», sus gastos debajo, grupos ordenados de mayor a menor.
+    items = [(concepto, monto, fecha_iso, categoria)]. totales_cat da el total real de cada
+    categoría (los items pueden venir recortados); si falta, se suma lo visible."""
+    items = [(c, m, f, (k or "").strip() or "Sin categoría") for c, m, f, k in items]
+    if not items:
+        return ""
+    grupos = {}
+    for c, m, f, k in items:
+        grupos.setdefault(k, []).append((c, m, f))
+    tot = {k: float((totales_cat or {}).get(k) or sum(float(m or 0) for _, m, _ in v))
+           for k, v in grupos.items()}
+    orden = sorted(grupos, key=lambda k: tot[k], reverse=True)
+    todos = [it for k in orden for it in grupos[k]]
+    base = _tabla_gastos(todos, encabezado=False, ancho=ancho).split("\n")
+    filas, i = [], 0
+    for n, k in enumerate(orden):
+        if n:
+            filas.append("")
+        filas.append(_trunc(f"{k} · ${tot[k]:,.0f}", ancho))
+        filas.extend(base[i:i + len(grupos[k])])
+        i += len(grupos[k])
+    ancho_real = max(len(x) for x in base)
+    if n_total and n_total > len(items):
+        filas.append(f"… y {n_total - len(items)} más")
+    if total is not None:
+        total_s = f"${total:,.0f}"
+        filas.append("─" * ancho_real)
+        filas.append("Total".ljust(max(ancho_real - len(total_s), 6)) + total_s)
+    return "\n".join(filas)
+
+_RE_FILA_MD = re.compile(r"^\s*\|.*\|\s*$")
+
+def _limpiar_tablas_md(texto: str) -> str:
+    """Quita tablas Markdown («| a | b |») y negritas que el LLM cuele en su comentario:
+    Telegram no las pinta y se ven como basura debajo del bloque."""
+    if not texto:
+        return texto
+    lineas = [l for l in texto.splitlines() if not _RE_FILA_MD.match(l)]
+    limpio = re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).replace("**", "").strip()
+    return limpio or texto.replace("**", "").strip()
 
 def _tabla_html(items, **kw) -> str:
     """_tabla_gastos lista para parse_mode=HTML (bloque monoespaciado)."""

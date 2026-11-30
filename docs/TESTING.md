@@ -5,6 +5,15 @@
 
 ---
 
+## Consultas agrupadas por categoría (v28.12.0)
+
+| Input | Esperado |
+|-------|----------|
+| «¿cuánto gasté esta semana?» | Un solo bloque: subtítulos «Categoría · $total», gastos debajo, total general. Debajo, 1 frase. Sin «\|» ni negritas |
+| «¿cuánto gasté en Oxxo este mes?» | Mismo formato (una sola categoría si todo es de una) |
+
+---
+
 ## 0. Verificación de arranque (antes de cualquier test)
 
 En logs de Render confirmar:

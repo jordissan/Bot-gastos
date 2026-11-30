@@ -15,7 +15,7 @@
 
 Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Notion como fuente de verdad. Entiende lenguaje natural (texto y voz), lee tickets por foto, responde preguntas sobre finanzas y manda reportes automáticos. Corre 24/7 en Render.com con Docker.
 
-**Versión actual:** 28.11.0
+**Versión actual:** 28.12.0
 **Esquema:** `MAJOR` = nuevo dominio/capacidad estructural · `MINOR` = feature individual · `PATCH` = fix o ajuste
 
 ---
@@ -308,6 +308,8 @@ cancelar     - ❌ Cancelar acción en curso
 🗂️ Diversión
 🔗 Ver en Notion
 ```
+
+**Consultas con lista (modo detalle, v28.12.0):** un solo bloque agrupado por categoría con `_tabla_por_categoria` (subtítulo «Despensa · $834», sus gastos debajo, grupos de mayor a menor, total general) y una sola frase del LLM debajo. El prompt prohíbe tablas Markdown; `_limpiar_tablas_md` quita las que se cuelen.
 
 **Listados de gastos (consultas, `/top`, `/buscar`, acciones masivas):** tabla monoespaciada armada en código con `_tabla_gastos` / `_tabla_html` (fecha · concepto · monto, ≤ `TABLA_ANCHO`=30 columnas para que no se parta en el iPhone), con renglón de total y «… y N más». El primer renglón es un encabezado corto («Fecha  Concepto») con el lado derecho libre: ahí Telegram pinta el icono «</>» del bloque de código, que tapaba el primer monto. El LLM ya no escribe la lista: solo 1–2 frases de comentario debajo. Los modos especiales que devuelven gastos sueltos (`ranking_monto`, `fechas_futuras`) mandan su lista con `_TextoConLista`.
 ```
