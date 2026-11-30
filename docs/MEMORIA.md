@@ -10,6 +10,15 @@
 
 ---
 
+## 2026-11-30 — Un solo estilo para todo lo que lleva números (v28.13.0)
+
+- Jordi pidió revisar las demás respuestas que salían como texto o bullets y dejarlas igual de armoniosas que el bloque de gastos.
+- Regla: si una respuesta tiene 2+ cifras, la tabla la arma el código (`_tabla_kv`) y el LLM solo comenta en una frase. Así nunca se parten renglones en el iPhone ni se inventan formatos.
+- Sin emojis dentro de bloques monoespaciados: miden distinto en iOS y descuadran columnas.
+- El primer renglón de cada bloque es una palabra corta («Categoría», «Ciclo»): el icono «</>» de Telegram tapa la esquina derecha.
+
+---
+
 ## 2026-11-30 — Lista de consulta agrupada por categoría (v28.12.0)
 
 - Jordi vio que el bloque de código se ve bien, pero el LLM agregaba abajo una tabla Markdown («| Categoría | Monto |») que Telegram no pinta. Eligió la opción de juntar todo en un solo bloque agrupado por categoría.
