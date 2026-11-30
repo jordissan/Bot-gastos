@@ -183,7 +183,24 @@ def _extraer_json(raw):
 #   loaded       → True si ya se intentó cargar desde Notion esta sesión
 _memoria_ram: dict = {}
 _ultimo_gasto_usuario = {}  # Gasto COMPLETO para edición contextual (mantiene todos los campos)
-_staged_edits: dict = {}   # uid → {"campos": {...}, "base": gasto_dict} — edición pendiente de confirmar
+_staged_edits: dict = {}   # uid → {"campos": {...}, "base": gasto_dict, "tok"} — última edición pendiente
+# Cada propuesta con botones lleva su propia ficha (token en el callback_data), así dos
+# propuestas en un mismo mensaje («cambia el Oxxo… y borra el Temu») no se pisan.
+_propuestas: dict = {}     # tok → {"uid", "base", "campos"} (edición) o {"uid", "gasto"} (borrado)
+_prop_seq = [0]
+PROPUESTA_TTL = 6 * 3600
+
+def _nueva_propuesta(datos: dict) -> str:
+    _prop_seq[0] += 1
+    tok = f"{_prop_seq[0]:x}"
+    ahora = time.time()
+    for k in [k for k, v in _propuestas.items() if ahora - v.get("ts", 0) > PROPUESTA_TTL]:
+        _propuestas.pop(k, None)
+    _propuestas[tok] = {**datos, "ts": ahora}
+    return tok
+
+def _tok_de(data: str) -> str:
+    return data.split(":", 1)[1] if ":" in data else ""
 
 def _mem_init(uid: int) -> dict:
     if uid not in _memoria_ram:
@@ -1411,6 +1428,7 @@ def es_salida_prueba_nl(texto: str) -> bool:
     )
 
 HIST_TURNOS  = 6     # turnos de conversación que ven el clasificador y el planner
+VARIOS_MAX   = 3     # peticiones atendidas de un mismo mensaje
 _DIAS_SEMANA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 _CAMPOS_EDIT = ("monto", "concepto", "tarjeta", "fecha", "presupuesto", "subcategoria")
 
@@ -1497,6 +1515,12 @@ Hoy es {_DIAS_SEMANA[hoy.weekday()]} {hoy.strftime('%d/%m/%Y')} ({hoy.isoformat(
 Mensaje del usuario: "{texto}"
 
 Decide la intención y responde SOLO con JSON válido, sin texto adicional ni markdown:
+
+- Si el mensaje pide DOS O MÁS COSAS DE DISTINTO TIPO (registrar y preguntar, corregir un gasto y borrar otro, registrar y fijar una meta…):
+{{"tipo": "varios", "partes": ["primera petición, entendible por sí sola", "segunda petición", ...]}}
+  Máximo 3, en el orden en que las dijo, cada una con sus datos (montos, fechas, comercios, tarjetas). Si una depende de la anterior ("regístralo y cámbialo a BBVA12"), déjala tal cual: se ejecutan en orden.
+  Ej: "gasté 200 en el Oxxo y dime cuánto llevamos este mes" → {{"tipo": "varios", "partes": ["gasté 200 en el Oxxo", "¿cuánto llevamos este mes?"]}}
+  NO uses "varios" para dos o más gastos nuevos (eso es "multi_gasto") ni para un solo gasto con varios datos o varios cambios ("ponle 200 y BBVA12" es UNA edición).
 
 - Si el usuario quiere REGISTRAR un gasto NUEVO (afirma haber gastado/comprado/pagado algo):
 {{"tipo": "gasto", "concepto": "comercio o descripción corta en Title Case", "monto": número sin $, "fecha": "YYYY-MM-DD", "tarjeta": "{'/'.join(TARJETAS_VALIDAS)} o null"}}
@@ -1673,6 +1697,9 @@ IMPORTANTE: usa "multi_gasto" SOLO si hay 2+ gastos claramente distintos. Si es 
             return ("sugerir_categoria", None)
         if tipo == "editar_gasto":
             return ("editar_gasto", _payload_editar_gasto(data))
+        if tipo == "varios":
+            partes = [str(x).strip() for x in (data.get("partes") or []) if str(x).strip()][:VARIOS_MAX]
+            return ("varios", partes) if len(partes) >= 2 else (None, None)
         if tipo == "borrar_gasto":
             p = _payload_editar_gasto({"buscar": data.get("buscar")})
             return ("borrar_gasto", {"buscar": p["buscar"], "cambios": {}, "accion": "borrar"})
@@ -1730,6 +1757,15 @@ def _construir_gasto_desde_data(data: dict, hoy) -> dict | None:
         "subcategoria": sub, "presupuesto": pre, "seguro": seguro,
     }
 
+_VERBOS_NO_GASTO = {
+    "cambia", "cambialo", "cambiala", "cambiale", "cambiar", "pon", "ponle", "ponlo", "ponla", "corrige",
+    "corrigelo", "modifica", "modificalo", "edita", "editalo", "era", "fue", "borra", "borralo", "elimina",
+    "eliminalo", "quita", "quitale", "cuanto", "cuantos", "que", "cual", "cuando", "dame", "muestra",
+    "muestrame", "busca", "regresalo", "deshaz", "actualiza", "sube", "baja", "mueve", "muevelo",
+}
+
+_VERBOS_EN_MEDIO = {"fue", "era", "cambia", "cambialo", "ponle", "ponlo", "borra", "elimina", "corrige", "modifica"}
+
 def _parece_gasto_estricto(texto: str) -> bool:
     """
     Retorna True si el texto ya tiene formato estricto (Concepto Monto [opcional])
@@ -1741,6 +1777,13 @@ def _parece_gasto_estricto(texto: str) -> bool:
     if len(tokens) < 2:
         return False
     if len(tokens) > 9:   # mensaje largo → casi seguro es lenguaje natural
+        return False
+    # «cambia el Oxxo a 200», «ponle 300», «¿cuánto fue 500?»: tienen número al final pero
+    # NO son un gasto nuevo. Antes el parser registraba «Cambia El Oxxo A» por $200.
+    primera = normalizar(tokens[0]).strip("¿¡?!,.")
+    norm = [normalizar(t).strip("¿¡?!,.") for t in tokens]
+    if "?" in texto or primera in _VERBOS_NO_GASTO or any(n in _VERBOS_EN_MEDIO for n in norm) or any(
+            normalizar(t) in ("a", "en") and i == len(tokens) - 2 for i, t in enumerate(tokens)):
         return False
     for t in tokens[-3:]:
         try:
@@ -3643,14 +3686,17 @@ async def callback_edicion(update, context):
     await query.answer()
     uid = query.from_user.id
 
-    staged = _staged_edits.get(uid)
+    tok = _tok_de(query.data)
+    staged = _propuestas.pop(tok, None) if tok else _staged_edits.get(uid)
+    if staged and _staged_edits.get(uid, {}).get("tok") == tok:
+        _staged_edits.pop(uid, None)
     if not staged:
         await query.edit_message_reply_markup(reply_markup=None)
-        await query.message.reply_text("⚠️ No hay edición pendiente.")
+        await query.message.reply_text("⚠️ Esa propuesta ya no está vigente.")
         return
 
-    if query.data == "edicion_cancel":
-        _staged_edits.pop(uid, None)
+    if query.data.startswith("edicion_cancel"):
+        _staged_edits.pop(uid, None) if not tok else None
         await query.edit_message_reply_markup(reply_markup=None)
         await query.message.reply_text("❌ Edición cancelada.")
         return
@@ -3659,7 +3705,8 @@ async def callback_edicion(update, context):
     base   = staged["base"]
     campos = staged["campos"]
     nid    = base.get("notion_id")
-    _staged_edits.pop(uid, None)
+    if not tok:
+        _staged_edits.pop(uid, None)
 
     if not nid:
         await query.message.reply_text("⚠️ No encontré el gasto para editar. Usa /corregir.")
@@ -4303,7 +4350,7 @@ async def ejecutar_comando_nl(update, context, cmd, args=None):
     agregar_historial(uid, "assistant", f"Ejecuté /{cmd}.")
     return ConversationHandler.END
 
-async def _procesar_conversacion(update, context, texto, uid):
+async def _procesar_conversacion(update, context, texto, uid, _parte: bool = False):
     # 0) Cargar memoria persistente (no-op si ya está en RAM esta sesión)
     await mem_cargar(uid)
 
@@ -4355,8 +4402,18 @@ async def _procesar_conversacion(update, context, texto, uid):
         ultimo = obtener_contexto(uid)
         tipo, payload = await asyncio.to_thread(clasificar_mensaje_groq, texto, ultimo, obtener_historial(uid),
                                                 mem_get_results(uid))
-        if tipo not in (None, "consulta"):
-            agregar_historial(uid, "user", texto)   # la consulta guarda sus propios turnos
+        if tipo not in (None, "consulta", "varios"):
+            agregar_historial(uid, "user", texto)   # la consulta y cada parte guardan sus turnos
+        if tipo == "varios" and payload and not _parte:
+            # «Gasté 200 en el Oxxo y dime cuánto llevamos»: cada parte pasa por el flujo
+            # completo, en orden (la 2.ª ve lo que hizo la 1.ª). Solo cuesta llamadas extra
+            # cuando de verdad hay varias peticiones.
+            estado = ConversationHandler.END
+            for parte in payload:
+                r = await _procesar_conversacion(update, context, parte, uid, _parte=True)
+                if r not in (None, ConversationHandler.END) and estado == ConversationHandler.END:
+                    estado = r   # la primera parte que espera respuesta (menú de categoría, monto alto)
+            return estado
         if tipo == "consulta":
             if await responder_consulta_groq(texto, uid, update, context):
                 return ConversationHandler.END
@@ -4789,12 +4846,12 @@ async def _proponer_edicion(update, context, uid, base: dict, cambios: dict, acc
             f"Mostré el detalle de {resumen_g} ({base.get('tarjeta')}, {base.get('subcategoria')}/{base.get('presupuesto')}).")
         return
     if accion == "borrar":
-        context.user_data["gasto_eliminar"] = {
+        tok = _nueva_propuesta({"uid": uid, "gasto": {
             "concepto": base.get("concepto", ""), "monto": base.get("monto", 0),
-            "notion_id": base.get("notion_id", ""), "fecha": str(base.get("fecha", ""))}
+            "notion_id": base.get("notion_id", ""), "fecha": str(base.get("fecha", ""))}})
         kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("🗑️ Sí, eliminar", callback_data="elim_si"),
-            InlineKeyboardButton("❌ No",            callback_data="elim_no"),
+            InlineKeyboardButton("🗑️ Sí, eliminar", callback_data=f"elim_si:{tok}"),
+            InlineKeyboardButton("❌ No",            callback_data=f"elim_no:{tok}"),
         ]])
         await _responder(update, context,
             msg_gasto(base, notion_id=base.get("notion_id"), header="🗑️ ¿Elimino este gasto?")
@@ -4816,10 +4873,13 @@ async def _proponer_edicion(update, context, uid, base: dict, cambios: dict, acc
     campos = {**staged.get("campos", {}), **cambios}
     base_s = staged.get("base") or base
     preview = _editar_gasto_local(base_s, campos)
-    _staged_edits[uid] = {"campos": campos, "base": base_s}
+    if staged.get("tok"):
+        _propuestas.pop(staged["tok"], None)   # la propuesta anterior del mismo gasto queda superada
+    tok = _nueva_propuesta({"uid": uid, "base": base_s, "campos": campos})
+    _staged_edits[uid] = {"campos": campos, "base": base_s, "tok": tok}
     kb = InlineKeyboardMarkup([[
-        InlineKeyboardButton("✅ Confirmar", callback_data="edicion_confirm"),
-        InlineKeyboardButton("❌ Cancelar",  callback_data="edicion_cancel"),
+        InlineKeyboardButton("✅ Confirmar", callback_data=f"edicion_confirm:{tok}"),
+        InlineKeyboardButton("❌ Cancelar",  callback_data=f"edicion_cancel:{tok}"),
     ]])
     resumen = _resumen_cambios(base_s, campos)
     await _responder(update, context,
@@ -6025,11 +6085,12 @@ async def callback_eliminar(update, context):
     await query.answer()
     if query.from_user.id not in USUARIOS_AUTORIZADOS:
         return ConversationHandler.END
-    if query.data == "elim_no":
-        context.user_data.clear()
+    tok = _tok_de(query.data)
+    if query.data.startswith("elim_no"):
+        _propuestas.pop(tok, None) if tok else context.user_data.pop("gasto_eliminar", None)
         await query.edit_message_text("❌ Cancelado.")
         return ConversationHandler.END
-    gasto = context.user_data.pop("gasto_eliminar", None)
+    gasto = (_propuestas.pop(tok, {}) or {}).get("gasto") if tok else context.user_data.pop("gasto_eliminar", None)
     if not gasto or not gasto.get("notion_id"):
         await query.edit_message_text("❌ No se encontró el gasto en Notion.")
         return ConversationHandler.END
@@ -6041,7 +6102,6 @@ async def callback_eliminar(update, context):
         )
     else:
         await query.edit_message_text("❌ Error al eliminar en Notion.")
-    context.user_data.clear()
     return ConversationHandler.END
 
 # ── WEBHOOK HANDLER ───────────────────────────────────────────────────────────

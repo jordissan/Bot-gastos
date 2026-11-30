@@ -71,6 +71,12 @@ Causa: la relación Presupuesto apunta a una página que no está en la BD Presu
 
 ## Problemas con Groq
 
+### «Cambia el Oxxo a 200» registraba un gasto nuevo — v28.11.0
+**Causa:** `_parece_gasto_estricto` solo veía «≤9 palabras y termina en número», así que se saltaba Groq y el parser clásico guardaba «Cambia El Oxxo A» $200. **Fix:** excluye mensajes con «?», que empiezan con verbo de edición/consulta, que traen «fue/era/ponle…» o con «a/en» antes del número.
+
+### Dos propuestas en el mismo chat se pisaban — v28.11.0
+**Causa:** `_staged_edits[uid]` y `context.user_data["gasto_eliminar"]` guardaban una sola propuesta por usuario; la segunda reemplazaba a la primera y el ✅ de arriba aplicaba la de abajo. `callback_eliminar` además hacía `user_data.clear()`. **Fix:** token por propuesta en el `callback_data` (`_propuestas`); los botones viejos sin token siguen funcionando.
+
 ### El bot «olvida» la conversación después de un reinicio — v28.10.0
 **Causa:** `_escribir_memoria_notion` cortaba el JSON a 1,900 caracteres a media cadena cuando la memoria crecía (8 turnos + 10 resultados ya pasaban). El JSON quedaba inválido y `mem_cargar` devolvía memoria vacía.
 **Fix:** `_memoria_a_rich_text` parte el JSON en varios trozos de rich_text y, si aún no cabe, recorta turnos/resultados, nunca el texto.

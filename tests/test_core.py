@@ -812,3 +812,34 @@ class TestListaYDeshacer:
         assert tipo == "borrar_gasto" and p["accion"] == "borrar" and p["buscar"]["comercio"] == "Oxxo"
         monkeypatch.setattr(bot, "groq_completar", lambda *a, **k: '{"tipo":"deshacer"}')
         assert bot.clasificar_mensaje_groq("regrésalo como estaba") == ("deshacer", None)
+
+
+# ── v28.11.0: varias peticiones en un mensaje ─────────────────────────────────
+class TestVariasPeticiones:
+    def test_clasificador_varios(self, monkeypatch):
+        monkeypatch.setattr(bot, "GROQ_API_KEY", "x")
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
+            '{"tipo":"varios","partes":["gasté 200 en el Oxxo","¿cuánto llevamos?","a","b"]}')
+        tipo, partes = bot.clasificar_mensaje_groq("gasté 200 en el oxxo y dime cuánto llevamos")
+        assert tipo == "varios" and partes == ["gasté 200 en el Oxxo", "¿cuánto llevamos?", "a"]
+
+    def test_varios_de_una_sola_parte_no_cuenta(self, monkeypatch):
+        monkeypatch.setattr(bot, "GROQ_API_KEY", "x")
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k: '{"tipo":"varios","partes":["x"]}')
+        assert bot.clasificar_mensaje_groq("x") == (None, None)
+
+    def test_propuestas_independientes(self):
+        t1 = bot._nueva_propuesta({"uid": 1, "base": {"concepto": "Oxxo"}, "campos": {"monto": 200}})
+        t2 = bot._nueva_propuesta({"uid": 1, "gasto": {"concepto": "Temu"}})
+        assert t1 != t2 and bot._tok_de(f"edicion_confirm:{t1}") == t1 and bot._tok_de("elim_si") == ""
+        assert bot._propuestas[t1]["campos"] == {"monto": 200} and bot._propuestas[t2]["gasto"]["concepto"] == "Temu"
+
+
+class TestEstrictoNoSecuestraEdiciones:
+    def test_ediciones_con_numero_van_a_groq(self):
+        for t in ("cambia el oxxo a 200", "ponle 300", "el temu fue 451", "Uber a 120", "¿y el super 300?"):
+            assert not bot._parece_gasto_estricto(t), t
+
+    def test_gastos_estrictos_siguen(self):
+        for t in ("Oxxo 45", "Starbucks 150 BBVA05", "Super 350 ayer", "pago luz 600", "Gloria 400 EFVO"):
+            assert bot._parece_gasto_estricto(t), t
