@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-11-30 — v28.9.1: ver un gasto y responder a mensajes
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-avibcy` → PR a main (v28.9.0 ya en main, #14) |
+| Tests | ✅ 102/102 |
+
+- Captura de Jordi (29-nov 6:58 pm): «¿cuál es el método de pago de Gloria?» y «dame los detalles de este gasto» (respondiendo a una tabla) devolvían toda la tabla de ENE27 con «Sin gastos que coincidan».
+- Nuevo: intención `ver_gasto`, contexto del mensaje citado, `comercio` con personas y búsqueda ampliada si sale vacía.
+- [ ] Tras el deploy: caso 1i-bis de `docs/TESTING.md`.
+
+---
+
 ## 2026-11-30 — v28.9.0: bot más conversacional, siempre gratis
 
 | Item | Estado |

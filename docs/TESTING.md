@@ -60,6 +60,10 @@ En logs de Render confirmar:
 **Input 3:** si hay 2+ Oxxos que coinciden → botones «¿Cuál es?» con fecha · concepto · monto, y «✖️ Ninguno».
 **Input 4:** `"cambia el Starbucks del 3 de marzo"` sin ese gasto → «🤔 No encontré…» y pide otra pista; la respuesta («era el 4») se combina con la pregunta.
 
+### 1i-bis. Ver un gasto y responder a un mensaje (v28.9.1)
+**Input:** `"¿cuál es el método de pago de Gloria?"` → «🧾 Detalle del gasto» de Limpieza Gloria ($400, EFVO). Antes salía la tabla de todo ENE27 con «Sin gastos que coincidan».
+**Input:** deslizar para responder a una tabla de 1 gasto y escribir `"dame los detalles de este gasto"` → «🧾 Detalle del gasto» de ese gasto. Luego `"ponlo en BBVA12"` → propuesta sobre ese mismo gasto.
+
 ### 1j. Aclaraciones y charla (v28.9.0)
 **Input:** `"cargué gasolina"` → el bot pregunta «¿De cuánto fue?». Responder `"500 BBVA12"` → registra Gasolina $500 BBVA12 (no el parser estricto con concepto «500»).
 **Input:** `"hola"`, `"gracias"`, `"¿qué puedes hacer?"` → respuesta corta y natural, sin cifras inventadas (antes: «🤔 No entendí»).

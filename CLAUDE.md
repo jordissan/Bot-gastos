@@ -15,7 +15,7 @@
 
 Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Notion como fuente de verdad. Entiende lenguaje natural (texto y voz), lee tickets por foto, responde preguntas sobre finanzas y manda reportes automáticos. Corre 24/7 en Render.com con Docker.
 
-**Versión actual:** 28.9.0
+**Versión actual:** 28.9.1
 **Esquema:** `MAJOR` = nuevo dominio/capacidad estructural · `MINOR` = feature individual · `PATCH` = fix o ajuste
 
 ---
@@ -194,6 +194,8 @@ Flujo de 2 pasos — el LLM nunca inventa cifras:
 | "¿cómo voy este mes?" | `posicion_financiera` |
 | "¿cuánto hemos ganado vs gastado?" | `tendencia_ingresos` |
 
+Si una consulta con `comercio` sale vacía en el ciclo pedido (sin fechas explícitas), se reintenta con los últimos 4 ciclos y luego con toda la historia. `comercio` también acepta nombres de personas que aparecen en conceptos («Gloria»).
+
 Consulta histórica avisa "🔍 Buscando en toda la historia…" (puede tardar 15-30 s).
 
 ### 4. Ingresos estimados (freelance)
@@ -224,6 +226,7 @@ MSIs con formato `"Concepto X/Total"` (ej. `"MacBook Pro 4/18"`).
 - **Edición contextual**: justo después de registrar, "cámbialo a 400" / "ponlo en restaurantes" edita el `last_gasto` en RAM.
 - `/corregir` y edición contextual comparten la misma ruta interna de PATCH (`base + campos`), para evitar divergencias.
 - **Editar cualquier gasto platicando** (v28.9.0): «cambia la compra del Oxxo del jueves a 200», «el Costco del 15 era con BBVA12», «quiero corregir el súper de ayer». Intención `editar_gasto` = `{buscar: {comercio, fecha, monto, tarjeta}, cambios: {...}}` (`_payload_editar_gasto`). `buscar_gastos_para_editar` consulta Notion por fecha (día exacto → ±2 días; sin fecha, 45 días) y `_filtrar_candidatos` filtra sin acentos y con tolerancia a erratas. 1 resultado → propuesta ✅/❌; varios → botones «¿Cuál es?» (`edsel_`, `_edicion_candidatos`, 30 min); 0 → pide otra pista. Sin cambios → muestra el gasto y pregunta qué cambiar; ese gasto queda en contexto (`guardar_contexto`) para «ponle 200». Escribe por la misma ruta de staging/PATCH que la edición del último gasto.
+- **Ver un gasto y responder a mensajes** (v28.9.1): «¿con qué se pagó lo de Gloria?» o «dame los detalles de este gasto» → intención `ver_gasto` (misma búsqueda, sin fecha: 45 días y luego 180) → tarjeta «🧾 Detalle del gasto»; ese gasto queda en contexto para editarlo después. Si el usuario **responde** a un mensaje (deslizar → responder), `_texto_citado` agrega el texto citado al mensaje que ven Groq y el planner; el parser clásico nunca lo ve (`texto_base`).
 - **`/eliminar`**: archiva el último gasto (pide confirmación).
 - **Sugerir categoría** (v28.8.0): después de registrar, «es un libro infantil, ¿en qué categoría lo pongo?» → el bot propone subcategoría + presupuesto **del catálogo existente** (`SC`/`PR`) con una línea de por qué, y botones ✅ Usar esta · 🔄 Otra · ✖️ Dejarla (también por texto: «sí», «otra, algo de Ezra», «déjala así»). Solo al aceptar se edita, por `aplicar_edicion_contextual` (y se guarda en Aprendizaje). Detector determinístico `pide_sugerencia_categoria` + intención `sugerir_categoria` de Groq como respaldo; `sugerir_categoria_groq` valida contra el catálogo y no repite las descartadas. Estado en `_sugerencias_cat` (RAM, 30 min). Si no hay gasto en RAM (reinicio), relee el último de Notion con `_base_desde_notion`.
 

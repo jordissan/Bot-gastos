@@ -71,6 +71,11 @@ Causa: la relación Presupuesto apunta a una página que no está en la BD Presu
 
 ## Problemas con Groq
 
+### «Sin gastos que coincidan» debajo de una tabla llena — v28.9.1
+**Síntoma:** «¿cuál es el método de pago de Gloria?» respondía con la tabla de todo el ciclo y «Sin gastos que coincidan». Responder (deslizar) a un mensaje del bot con «dame los detalles de este gasto» daba lo mismo.
+**Causa:** el planner no ponía nombres de personas en `comercio`, así que traía todo el ciclo activo (ENE27) y el redactor no veía a Gloria (el gasto era de NOV26). El bot además ignoraba `reply_to_message`.
+**Fix:** intención `ver_gasto` (busca el gasto y muestra su tarjeta), `_texto_citado` para respuestas a mensajes, `comercio` acepta personas y se amplía a 4 ciclos → historia si sale vacío.
+
 ### Se acabó la cuota diaria de Groq (429) — v28.9.0
 **Síntoma:** en el log «Groq <modelo> sin cuota (429) — pausa Ns»; `/diagnostico` marca un escalón con «sin cuota por hoy».
 **Causa:** el plan gratis limita por modelo (~1,000 llamadas y ~200k tokens al día cada uno).
