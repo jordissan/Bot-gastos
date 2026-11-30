@@ -64,6 +64,14 @@ En logs de Render confirmar:
 **Input:** `"¿cuál es el método de pago de Gloria?"` → «🧾 Detalle del gasto» de Limpieza Gloria ($400, EFVO). Antes salía la tabla de todo ENE27 con «Sin gastos que coincidan».
 **Input:** deslizar para responder a una tabla de 1 gasto y escribir `"dame los detalles de este gasto"` → «🧾 Detalle del gasto» de ese gasto. Luego `"ponlo en BBVA12"` → propuesta sobre ese mismo gasto.
 
+### 1k. Platicar sobre gastos existentes (v28.10.0)
+- **Responder a una ficha:** deslizar sobre «🔔 Nuevo gasto de Jordi» (Nane) y escribir «ese fue con BBVA12» → propuesta sobre ESE gasto. ✅ → actualizado.
+- **Deshacer:** luego «no, regrésalo como estaba» → propuesta que lo regresa (tarjeta original). ✅ → queda como antes.
+- **Lista:** «¿qué gastamos ayer?» → tabla. Luego «el segundo ponlo en Ezra» → propuesta sobre el renglón 2.
+- **Borrar cualquiera:** «borra el Temu del 26» → ficha con «🗑️ Sí, eliminar / ❌ No»; sí → archivado.
+- **No interceptar:** «¿cuál fue el gasto más caro de octubre?» hace consulta nueva (antes respondía con la lista anterior).
+- **Memoria tras reinicio:** platicar varios turnos, hacer redeploy y preguntar «¿y en restaurantes?»: debe seguir el hilo.
+
 ### 1j. Aclaraciones y charla (v28.9.0)
 **Input:** `"cargué gasolina"` → el bot pregunta «¿De cuánto fue?». Responder `"500 BBVA12"` → registra Gasolina $500 BBVA12 (no el parser estricto con concepto «500»).
 **Input:** `"hola"`, `"gracias"`, `"¿qué puedes hacer?"` → respuesta corta y natural, sin cifras inventadas (antes: «🤔 No entendí»).

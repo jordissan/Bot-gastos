@@ -728,4 +728,87 @@ class TestResponderAMensaje:
         monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
             '{"tipo":"ver_gasto","buscar":{"comercio":"Gloria","fecha":null,"monto":null}}')
         tipo, p = bot.clasificar_mensaje_groq("¿cuál es el método de pago de Gloria?")
-        assert tipo == "ver_gasto" and p == {"buscar": {"comercio": "Gloria"}, "cambios": {}, "ver": True}
+        assert tipo == "ver_gasto" and p == {"buscar": {"comercio": "Gloria"}, "cambios": {}, "accion": "ver"}
+
+
+# ── v28.10.0: conversación de siguiente nivel ─────────────────────────────────
+import asyncio as _asyncio
+import json as _json
+
+
+class TestMemoriaPersistente:
+    def test_no_corta_el_json_y_cabe_en_trozos(self):
+        data = {"turns": [{"r": "u", "t": "x" * 300}] * 10,
+                "last_results": [{"concepto": "Soriana Bugambilias", "monto": 430, "notion_id": "a" * 32,
+                                  "fecha": "2026-11-25"}] * 10, "last_query": {}, "last_gasto": {}}
+        rt = bot._memoria_a_rich_text(data)
+        assert all(len(t["text"]["content"]) <= 1900 for t in rt)
+        raw = "".join(t["text"]["content"] for t in rt)
+        assert _json.loads(raw)["turns"][-1]["t"] == "x" * 300   # JSON válido y completo
+
+    def test_si_no_cabe_recorta_turnos_no_el_texto(self, monkeypatch):
+        monkeypatch.setattr(bot, "MEM_MAX_CHARS", 1500)
+        data = {"turns": [{"r": "u", "t": "y" * 300}] * 10, "last_results": []}
+        raw = "".join(t["text"]["content"] for t in bot._memoria_a_rich_text(data))
+        assert len(_json.loads(raw)["turns"]) < 10
+
+
+class TestGastoCitado:
+    def _upd(self, urls):
+        class E:
+            def __init__(self, u): self.url = u
+        class R:
+            entities = [E(u) for u in urls]; caption_entities = None; text = "x"
+        class M: reply_to_message = R()
+        class U: message = M()
+        return U()
+
+    def test_un_link_de_notion(self):
+        nid = "35f7eb0cbb9280ae8f02f69b4f242298"
+        assert bot._nid_de_mensaje_citado(self._upd([f"https://www.notion.so/{nid}"])) == nid
+
+    def test_varios_links_no_adivina(self):
+        assert bot._nid_de_mensaje_citado(self._upd(["https://notion.so/" + "a" * 32,
+                                                     "https://notion.so/" + "b" * 32])) == ""
+
+    def test_sin_respuesta(self):
+        class M: reply_to_message = None
+        class U: message = M()
+        assert bot._nid_de_mensaje_citado(U()) == ""
+
+
+class TestListaYDeshacer:
+    def test_bloque_lista_numerada(self):
+        b = bot._bloque_lista([{"concepto": "Temu", "monto": 451, "fecha": "2026-11-26"},
+                               {"concepto": "Soriana", "monto": 430, "fecha": "2026-11-25"}])
+        assert "1. 2026-11-26 Temu $451" in b and "2. 2026-11-25 Soriana $430" in b
+        assert bot._bloque_lista([]) == ""
+
+    def test_payload_con_indice(self):
+        p = bot._payload_editar_gasto({"buscar": {"indice": "2"}, "cambios": {"subcategoria": "Ezra"}})
+        assert p == {"buscar": {"indice": 2}, "cambios": {"subcategoria": "Ezra"}}
+
+    def test_indice_usa_la_ultima_lista(self, monkeypatch):
+        vistos = []
+        monkeypatch.setattr(bot, "mem_get_results", lambda uid: [{"notion_id": "n1"}, {"notion_id": "n2"}])
+        monkeypatch.setattr(bot, "_base_desde_notion", lambda nid: {"notion_id": nid, "concepto": "X"})
+        async def fake_prop(update, context, uid, base, cambios, accion="editar"):
+            vistos.append((base["notion_id"], cambios, accion))
+        monkeypatch.setattr(bot, "_proponer_edicion", fake_prop)
+        _asyncio.run(bot.iniciar_edicion_buscada(None, None, 1, {"buscar": {"indice": 2}, "cambios": {"monto": 5},
+                                                              "accion": "editar"}))
+        assert vistos == [("n2", {"monto": 5}, "editar")]
+
+    def test_campos_para_deshacer(self):
+        antes   = {"monto": 45, "tarjeta": "HEYB25", "concepto": "Oxxo", "subcategoria": "Treat"}
+        despues = {"monto": 200, "tarjeta": "HEYB25", "concepto": "Oxxo", "subcategoria": "Abarrotes"}
+        assert bot.campos_para_deshacer(antes, despues) == {"monto": 45, "subcategoria": "Treat"}
+
+    def test_clasificador_borrar_y_deshacer(self, monkeypatch):
+        monkeypatch.setattr(bot, "GROQ_API_KEY", "x")
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
+            '{"tipo":"borrar_gasto","buscar":{"comercio":"Oxxo","fecha":"2026-11-26"}}')
+        tipo, p = bot.clasificar_mensaje_groq("borra el oxxo del jueves")
+        assert tipo == "borrar_gasto" and p["accion"] == "borrar" and p["buscar"]["comercio"] == "Oxxo"
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k: '{"tipo":"deshacer"}')
+        assert bot.clasificar_mensaje_groq("regrésalo como estaba") == ("deshacer", None)
