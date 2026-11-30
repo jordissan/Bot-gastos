@@ -71,6 +71,12 @@ Causa: la relación Presupuesto apunta a una página que no está en la BD Presu
 
 ## Problemas con Groq
 
+### Se acabó la cuota diaria de Groq (429) — v28.9.0
+**Síntoma:** en el log «Groq <modelo> sin cuota (429) — pausa Ns»; `/diagnostico` marca un escalón con «sin cuota por hoy».
+**Causa:** el plan gratis limita por modelo (~1,000 llamadas y ~200k tokens al día cada uno).
+**Qué pasa solo:** `groq_completar` pausa ese modelo (lo que diga `retry-after`, máx. 1 h) y usa el otro escalón; si los dos están sin cuota, el bot cae al parser clásico. Nunca cobra: no hay tarjeta registrada.
+**Si se repite a diario:** bajar llamadas (p. ej. `GROQ_MODELO_RAPIDO` ya hace lo mecánico) o revisar si algo entró en bucle. No subir a plan de pago.
+
 ### Fotos de tickets: "❌ No pude leer el ticket" aunque la foto sea clara
 
 **Causa principal:** Groq retiró el modelo de visión. En el log de Render (filtro `vision`) aparece `Groq vision error (...): Error code: 404 ... model_not_found`. Pasó con `qwen/qwen3.6-27b` (~sep-2026, resuelto el 28-nov-2026).

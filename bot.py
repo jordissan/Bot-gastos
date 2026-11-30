@@ -15,7 +15,7 @@ from config import (
     BTN_CANCELAR, BTN_REGRESAR, CONFIRMAR_CAT, CONFIRMAR_MONTO, CONFIRMAR_SUBCAT,
     CORREGIR_ELEGIR, CORREGIR_PANEL, ELIMINAR_CONFIRM, EMOJI_ESTRECHO, FOTO_CONFIRMAR,
     GOOGLE_MAPS_API_KEY, GOOGLE_VISION_API_KEY, GROQ_API_KEY, GROQ_MIN_TOKENS,
-    GROQ_MODELO_AUDIO, GROQ_MODELO_TEXTO, GROQ_MODELO_VISION, GROQ_REASONING_EFFORT,
+    GROQ_MODELO_AUDIO, GROQ_MODELO_RAPIDO, GROQ_MODELO_TEXTO, GROQ_MODELO_VISION, GROQ_REASONING_EFFORT,
     GROQ_VISION_EFFORT, VERSION, GRUPOS_CAT, HORMIGA_SUBCATS,
     MESES_ESP, MESES_TEXTO, MONTO_INUSUAL, MX_TZ, NOMBRES_AMBIGUOS, NOTION_ALIAS_ID,
     NOTION_API_BASE, NOTION_APRENDIZAJE_ID, NOTION_BALANCE_ID, NOTION_DATABASE_ID,
@@ -42,7 +42,7 @@ def get_groq():
         try:
             from groq import Groq
             _groq_client = Groq(api_key=GROQ_API_KEY)
-            logger.info("Groq (Llama 3.3 70B) inicializado correctamente")
+            logger.info("Groq inicializado correctamente")
         except Exception as e:
             logger.error(f"Error inicializando Groq: {e}")
     return _groq_client
@@ -65,16 +65,55 @@ def _groq_chat(modelo: str, mensajes: list, max_tokens: int, effort: str):
         r = client.chat.completions.create(**kwargs)
     return (r.choices[0].message.content or "").strip() or None
 
-def groq_completar(prompt: str, max_tokens: int = 300):
-    """Llamada síncrona a Groq (texto). Retorna el texto generado o None si falla."""
+# ── Escalones de modelo (v28.9.0) ─────────────────────────────────────────────
+# Todo debe caber en el plan gratis de Groq, y ahí la cuota es POR MODELO. El modelo
+# rápido hace lo mecánico (clasificar, planear JSON, insights) y el de texto lo que
+# se lee (respuestas, charla, reportes). Si uno se agota o desaparece, se usa el otro;
+# si fallan los dos, la función devuelve None y el bot cae a su parser clásico.
+_groq_pausa: dict = {}          # modelo -> epoch hasta el que no se le llama (tras 429)
+GROQ_PAUSA_DEFAULT = 60         # s de pausa si el 429 no trae retry-after
+GROQ_PAUSA_MAX     = 3600       # nunca pausar más de 1 h (el día puede reiniciar antes)
+
+def _modelos_para(nivel: str) -> list:
+    """Orden de modelos según la tarea. `rapido` = clasificar/planear · `texto` = redactar."""
+    orden = ([GROQ_MODELO_RAPIDO, GROQ_MODELO_TEXTO] if nivel == "rapido"
+             else [GROQ_MODELO_TEXTO, GROQ_MODELO_RAPIDO])
+    return list(dict.fromkeys(m for m in orden if m))   # sin duplicados, en orden
+
+def _es_rate_limit(e: Exception) -> bool:
+    return getattr(e, "status_code", None) == 429 or "429" in str(e) or "rate_limit" in str(e).lower()
+
+def _segundos_retry(e: Exception) -> int:
+    """Lee retry-after del 429; si no viene, una pausa corta por defecto."""
+    try:
+        v = getattr(getattr(e, "response", None), "headers", {}).get("retry-after")
+        return max(1, min(int(float(v)), GROQ_PAUSA_MAX))
+    except Exception:
+        return GROQ_PAUSA_DEFAULT
+
+def groq_modelo_en_pausa(modelo: str) -> bool:
+    return _groq_pausa.get(modelo, 0) > time.time()
+
+def groq_completar(prompt: str, max_tokens: int = 300, nivel: str = "texto"):
+    """Llamada síncrona a Groq (texto) con escalones de modelo. Texto o None si fallan todos."""
     if not get_groq():
         return None
-    try:
-        return _groq_chat(GROQ_MODELO_TEXTO, [{"role": "user", "content": prompt}],
-                          max_tokens, GROQ_REASONING_EFFORT)
-    except Exception as e:
-        logger.warning(f"Groq texto error ({GROQ_MODELO_TEXTO}): {e}")
-        return None
+    for modelo in _modelos_para(nivel):
+        if groq_modelo_en_pausa(modelo):
+            continue
+        try:
+            r = _groq_chat(modelo, [{"role": "user", "content": prompt}],
+                           max_tokens, GROQ_REASONING_EFFORT)
+            if r:
+                return r
+        except Exception as e:
+            if _es_rate_limit(e):
+                seg = _segundos_retry(e)
+                _groq_pausa[modelo] = time.time() + seg
+                logger.warning(f"Groq {modelo} sin cuota (429) — pausa {seg}s, paso al siguiente")
+            else:
+                logger.warning(f"Groq texto error ({modelo}): {e}")
+    return None
 
 def groq_vision(image_bytes: bytes, prompt: str, max_tokens: int = 200):
     """Llamada síncrona a Groq con imagen (GROQ_MODELO_VISION). Texto o None si falla."""
@@ -1358,6 +1397,30 @@ def es_salida_prueba_nl(texto: str) -> bool:
         or re.fullmatch(r"(cancela|cancelar|salir|sal|ya|listo|ya termine|terminamos)", t)
     )
 
+HIST_TURNOS  = 6     # turnos de conversación que ven el clasificador y el planner
+_DIAS_SEMANA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+_CAMPOS_EDIT = ("monto", "concepto", "tarjeta", "fecha", "presupuesto", "subcategoria")
+
+def _vacio(v) -> bool:
+    return v is None or (isinstance(v, str) and v.strip().lower() in ("", "null", "none"))
+
+def _payload_editar_gasto(data: dict) -> dict:
+    """Limpia el JSON de `editar_gasto`: {buscar: {...}, cambios: {...}} sin nulos."""
+    b = data.get("buscar") if isinstance(data.get("buscar"), dict) else {}
+    c = data.get("cambios") if isinstance(data.get("cambios"), dict) else {}
+    buscar = {k: b[k] for k in ("comercio", "fecha", "monto", "tarjeta") if not _vacio(b.get(k))}
+    if "tarjeta" in buscar:
+        buscar["tarjeta"] = str(buscar["tarjeta"]).upper()
+        if buscar["tarjeta"] not in TARJETAS_VALIDAS:
+            buscar.pop("tarjeta")
+    if "monto" in buscar:
+        try: buscar["monto"] = float(buscar["monto"])
+        except (ValueError, TypeError): buscar.pop("monto")
+    cambios = {k: c[k] for k in _CAMPOS_EDIT if not _vacio(c.get(k))}
+    if "tarjeta" in cambios:
+        cambios["tarjeta"] = str(cambios["tarjeta"]).upper()
+    return {"buscar": buscar, "cambios": cambios}
+
 def clasificar_mensaje_groq(texto: str, ultimo: dict = None, historial: list = None):
     """
     Clasifica un mensaje con Groq/Llama 3.3 70B. Devuelve (tipo, payload):
@@ -1377,7 +1440,7 @@ def clasificar_mensaje_groq(texto: str, ultimo: dict = None, historial: list = N
 
     bloque_historial = ""
     if historial:
-        ctx = "\n".join(f"{m['role']}: {m['content']}" for m in historial[-4:])
+        ctx = "\n".join(f"{m['role']}: {m['content']}" for m in historial[-HIST_TURNOS:])
         bloque_historial = (
             f"\nContexto reciente de la conversación (úsalo para resolver referencias como "
             f"\"¿y ayer?\", \"¿y en esa categoría?\", \"¿cuánto fue?\"):\n{ctx}\n"
@@ -1397,7 +1460,7 @@ def clasificar_mensaje_groq(texto: str, ultimo: dict = None, historial: list = N
   Subcategorías válidas: {', '.join(SC.keys())}
 """
 
-    prompt = f"""Eres el clasificador de un bot de gastos en español mexicano. Hoy es {hoy.strftime('%d/%m/%Y')}.
+    prompt = f"""Eres el clasificador de un bot de gastos en español mexicano. Hoy es {_DIAS_SEMANA[hoy.weekday()]} {hoy.strftime('%d/%m/%Y')} ({hoy.isoformat()}).
 {bloque_historial}
 Mensaje del usuario: "{texto}"
 
@@ -1474,6 +1537,20 @@ Decide la intención y responde SOLO con JSON válido, sin texto adicional ni ma
   Ej: "corre una prueba" → {{"tipo": "comando", "comando": "prueba", "args": null}}
   NUNCA uses "comando" si el mensaje trae un monto de gasto o pregunta cuánto se gastó.
 
+- Si el usuario quiere MODIFICAR un gasto YA REGISTRADO que identifica por comercio, fecha o monto, aunque no sea el último ("cambia la compra del Oxxo del jueves a 200", "el Costco del 15 ponlo en BBVA12", "el de 350 de ayer era gasolina", "la gasolina de la semana pasada fue en efectivo"), o quiere modificar "el último gasto" y arriba NO aparece la opción "edicion":
+{{"tipo": "editar_gasto", "buscar": {{"comercio": "texto o null", "fecha": "YYYY-MM-DD o null", "monto": número o null, "tarjeta": "tarjeta o null"}}, "cambios": {{"monto": número o null, "concepto": "texto o null", "tarjeta": "{'/'.join(TARJETAS_VALIDAS)} o null", "fecha": "YYYY-MM-DD o null", "presupuesto": "presupuesto exacto o null", "subcategoria": "subcategoría exacta o null"}}}}
+  "buscar" = cómo es el gasto HOY (para encontrarlo). "cambios" = SOLO lo que debe quedar distinto; si el usuario no dice qué cambiar, deja todos los cambios en null.
+  Fechas relativas: "el jueves" = el jueves más reciente antes de hoy; "ayer" = hoy - 1 día.
+  Ej: "cambia la compra del Oxxo del jueves a 200" → buscar {{"comercio":"Oxxo","fecha":"<fecha del jueves>"}}, cambios {{"monto":200}}
+  Ej: "quiero corregir el súper de ayer" → buscar {{"comercio":"super","fecha":"<ayer>"}}, cambios todos null
+  Usa "edicion" (no "editar_gasto") cuando se refiere al último gasto con "cámbialo", "ponlo en", "era" y esa opción existe arriba.
+
+- Si el mensaje quiere registrar o corregir algo pero le FALTA un dato indispensable (no dice el monto, o no se sabe si registra o pregunta) y el contexto reciente no lo resuelve:
+{{"tipo": "aclarar", "pregunta": "UNA pregunta corta y amable para completar el dato"}}
+  Ej: "cargué gasolina" → {{"tipo": "aclarar", "pregunta": "¿De cuánto fue la gasolina?"}}
+  NUNCA uses "aclarar" si ya puedes registrar, editar o consultar.
+  Si el último mensaje del bot (assistant) en el contexto fue una pregunta, el mensaje actual es su RESPUESTA: combínalos (assistant: "¿De cuánto fue la gasolina?" · usuario: "500 con BBVA12" → gasto Gasolina 500 BBVA12).
+
 - Si es un saludo, charla o algo no relacionado:
 {{"tipo": "otro"}}
 
@@ -1486,7 +1563,7 @@ Reglas para "gasto":
 IMPORTANTE: si hay duda y el mensaje tiene forma de pregunta, elige "consulta". Nunca registres un gasto cuando el usuario está preguntando.
 IMPORTANTE: usa "multi_gasto" SOLO si hay 2+ gastos claramente distintos. Si es un solo gasto (aunque mencione varios montos o productos), usa "gasto"."""
 
-    raw = groq_completar(prompt, max_tokens=250)
+    raw = groq_completar(prompt, max_tokens=250, nivel="rapido")
     data = _extraer_json(raw)
     if not data:
         return (None, None)
@@ -1549,6 +1626,11 @@ IMPORTANTE: usa "multi_gasto" SOLO si hay 2+ gastos claramente distintos. Si es 
             return ("accion", payload_accion)
         if tipo == "sugerir_categoria" and ultimo:
             return ("sugerir_categoria", None)
+        if tipo == "editar_gasto":
+            return ("editar_gasto", _payload_editar_gasto(data))
+        if tipo == "aclarar":
+            pregunta = str(data.get("pregunta") or "").strip()
+            return ("aclarar", pregunta[:200]) if pregunta else ("otro", None)
         if tipo == "edicion" and ultimo:
             campos = {k: data.get(k) for k in
                       ("monto", "concepto", "tarjeta", "fecha", "presupuesto", "subcategoria")
@@ -2878,7 +2960,7 @@ async def responder_consulta_groq(texto: str, user_id: int, update, context) -> 
     hist = obtener_historial(user_id)
     bloque_hist = ""
     if hist:
-        ctx = "\n".join(f"{m['role']}: {m['content']}" for m in hist[-4:])
+        ctx = "\n".join(f"{m['role']}: {m['content']}" for m in hist[-HIST_TURNOS:])
         bloque_hist = (f"\nContexto reciente de la conversación (úsalo para resolver referencias como "
                        f"\"¿y ayer?\", \"¿y en esa categoría?\", \"¿y la semana pasada?\"):\n{ctx}\n")
     # Filtros del plan anterior — permite carryover de categoria/subcategoria/tarjeta
@@ -2961,7 +3043,7 @@ CAMPOS:
 - "historico": true cuando la pregunta sea sobre toda la historia: "en total", "desde siempre", "cuánto llevo pagado", "cuánto he gastado en total", pagos de coche (VW Polo, mensualidades), gastos recurrentes de largo plazo. Con historico=true se consultan TODOS los registros desde 2020; "meses" se ignora.
 - Si la pregunta NO es sobre finanzas/gastos → {{"error":"no_finanzas"}}."""
 
-    raw = await asyncio.to_thread(groq_completar, prompt_plan, 220)
+    raw = await asyncio.to_thread(groq_completar, prompt_plan, 220, "rapido")
     plan = _extraer_json(raw)
     if not plan:
         logger.warning(f"Plan de consulta inválido — raw: {(raw or '')[:120]}")
@@ -3245,7 +3327,7 @@ async def generar_insight_groq(gasto: dict, user_id: int, context) -> None:
 
 ¿Hay algo notable? Responde en 1 línea en español o exactamente "sin_insight" si no hay nada relevante."""
 
-        insight = await asyncio.to_thread(groq_completar, prompt, 60)
+        insight = await asyncio.to_thread(groq_completar, prompt, 60, "rapido")
         if insight and insight.strip() != "sin_insight" and len(insight) > 5:
             await context.bot.send_message(chat_id=user_id, text=f"💡 {insight}")
     except Exception as e:
@@ -3380,6 +3462,9 @@ async def registrar_y_notificar(update, context, gasto):
     uid = update.effective_user.id
     threading.Thread(target=guardar_historial_notion, args=(gasto_completo, uid), daemon=True).start()
     guardar_contexto(uid, gasto_completo)  # actualiza _ultimo_gasto_usuario + mem_set_gasto
+    agregar_historial(uid, "assistant",    # para que «¿y cuánto llevo en eso?» tenga contexto
+        f"Registré {gasto['concepto']} ${gasto['monto']:,.0f} del {gasto['fecha']} "
+        f"({gasto.get('tarjeta')}, {gasto.get('subcategoria')}/{gasto.get('presupuesto')}).")
     asyncio.create_task(mem_guardar(uid))  # persiste a Notion en background
     asyncio.create_task(generar_insight_groq(gasto_completo, uid, context))
     asyncio.create_task(verificar_hormiga(gasto_completo, uid, context))
@@ -3521,6 +3606,8 @@ async def callback_edicion(update, context):
 
     g["seguro"] = True
     guardar_contexto(uid, g)
+    agregar_historial(uid, "assistant", f"Edité {g['concepto']} ${g['monto']:,.0f} del {g['fecha']}.")
+    asyncio.create_task(mem_guardar(uid))
     if _edicion_cambio_categoria(props):
         await asyncio.to_thread(guardar_aprendizaje, g["concepto"].lower(), g["subcategoria"], g["presupuesto"])
 
@@ -4172,33 +4259,31 @@ async def _procesar_conversacion(update, context, texto, uid):
     groq_fue_llamado = False
     # Expandir aliases ANTES de clasificar (solo si no es una definición de alias)
     texto = await asyncio.to_thread(expandir_aliases, uid, texto)
-    if GROQ_API_KEY and not _parece_gasto_estricto(texto):
+    # Si el bot acaba de preguntar algo («¿de cuánto fue?»), la respuesta («500 BBVA12»)
+    # tiene forma de gasto estricto pero hay que combinarla con el contexto: va a Groq.
+    aclarando = hay_aclaracion_pendiente(uid)
+    _aclaracion_pendiente.pop(uid, None)
+    if GROQ_API_KEY and (aclarando or not _parece_gasto_estricto(texto)):
         groq_fue_llamado = True
         ultimo = obtener_contexto(uid)
         tipo, payload = await asyncio.to_thread(clasificar_mensaje_groq, texto, ultimo, obtener_historial(uid))
+        if tipo not in (None, "consulta"):
+            agregar_historial(uid, "user", texto)   # la consulta guarda sus propios turnos
         if tipo == "consulta":
             if await responder_consulta_groq(texto, uid, update, context):
                 return ConversationHandler.END
             await update.message.reply_text("🤔 No pude consultar eso ahorita. Intenta reformularlo.")
             return ConversationHandler.END
         if tipo == "edicion" and ultimo:
-            # Acumular en staging area: mostrar propuesta con botones antes de aplicar a Notion
-            staged = _staged_edits.get(uid, {})
-            # Si el gasto base cambió (registraron uno nuevo), descartar staged anterior
-            if staged and staged.get("base", {}).get("notion_id") != ultimo.get("notion_id"):
-                staged = {}
-            campos_merged = {**staged.get("campos", {}), **payload}
-            base = staged.get("base") or ultimo
-            preview = _editar_gasto_local(base, campos_merged)
-            _staged_edits[uid] = {"campos": campos_merged, "base": base}
-            nid = base.get("notion_id", "")
-            kb = InlineKeyboardMarkup([[
-                InlineKeyboardButton("✅ Confirmar", callback_data="edicion_confirm"),
-                InlineKeyboardButton("❌ Cancelar",  callback_data="edicion_cancel"),
-            ]])
-            await _responder(update, context,
-                msg_gasto(preview, notion_id=nid, header="📝 Propuesta de cambio"),
-                reply_markup=kb, parse_mode="Markdown")
+            # Acumula en staging y muestra la propuesta con botones antes de tocar Notion
+            await _proponer_edicion(update, context, uid, ultimo, payload)
+            return ConversationHandler.END
+        if tipo == "editar_gasto" and payload:
+            await iniciar_edicion_buscada(update, context, uid, payload)
+            return ConversationHandler.END
+        if tipo == "aclarar" and payload:
+            await update.message.reply_text(payload)
+            _marcar_aclaracion(uid, payload)
             return ConversationHandler.END
         if tipo == "multi_gasto" and payload:
             await _registrar_multiples(update, context, payload, uid)
@@ -4300,7 +4385,13 @@ async def _procesar_conversacion(update, context, texto, uid):
         if tipo == "gasto":
             gasto_groq = payload
         elif tipo == "otro":
-            await update.message.reply_text("🤔 No entendí. ¿Quieres registrar un gasto?\nEjemplo: Starbucks 150")
+            charla = await asyncio.to_thread(charlar_groq, texto, obtener_historial(uid))
+            if charla:
+                agregar_historial(uid, "assistant", charla)
+                asyncio.create_task(mem_guardar(uid))
+                await update.message.reply_text(charla)
+            else:
+                await update.message.reply_text("🤔 No entendí. ¿Quieres registrar un gasto?\nEjemplo: Starbucks 150")
             return ConversationHandler.END
 
     # 2) Múltiples gastos separados por coma (solo si Groq no intervino y hay comas)
@@ -4488,22 +4579,209 @@ def _nombre_relacion(props, campo, inv):
     rid = rel[0].get("id", "").replace("-", "")
     return inv.get(rid, "")
 
+def _gasto_desde_props(nid: str, p: dict) -> dict:
+    """Arma el dict de gasto (el mismo que usan /corregir y la edición) desde las propiedades Notion."""
+    titulo = p.get("Concepto", {}).get("title", [])
+    concepto = titulo[0].get("text", {}).get("content", "") if titulo else ""
+    monto = p.get("Monto", {}).get("number", 0) or 0
+    fecha = ((p.get("Fecha", {}).get("date", {}) or {}).get("start", "") or "")[:10]
+    pago = p.get("Pago", {}).get("select")
+    tarjeta = (pago.get("name") if pago else "") or notion_rich_text(p, "Estado de Cuenta")
+    mes = ""
+    if fecha and tarjeta in TARJETAS_VALIDAS:
+        try: mes = calcular_mes(datetime.date.fromisoformat(fecha), tarjeta)
+        except ValueError: pass
+    return {"notion_id": nid.replace("-", ""), "concepto": concepto, "monto": monto, "fecha": fecha,
+            "tarjeta": tarjeta, "mes": mes,
+            "subcategoria": _nombre_relacion(p, "Subcategoria", SC_INV),
+            "presupuesto":  _nombre_relacion(p, "Presupuesto", PR_INV)}
+
 def _base_desde_notion(nid):
     """Lee un gasto existente de Notion para poblar el panel (entrada desde notificación)."""
     r = notion_request("GET", f"{NOTION_API_BASE}/pages/{nid}", headers=nh(), timeout=NOTION_T_DEFAULT)
     if not r or r.status_code != 200:
         return None
-    p = r.json().get("properties", {})
-    titulo = p.get("Concepto", {}).get("title", [])
-    concepto = titulo[0].get("text", {}).get("content", "") if titulo else ""
-    monto = p.get("Monto", {}).get("number", 0) or 0
-    fecha = (p.get("Fecha", {}).get("date", {}) or {}).get("start", "")
-    pago = p.get("Pago", {}).get("select")
-    tarjeta = (pago.get("name") if pago else "") or notion_rich_text(p, "Estado de Cuenta")
-    return {"notion_id": nid, "concepto": concepto, "monto": monto, "fecha": fecha,
-            "tarjeta": tarjeta, "mes": "",
-            "subcategoria": _nombre_relacion(p, "Subcategoria", SC_INV),
-            "presupuesto":  _nombre_relacion(p, "Presupuesto", PR_INV)}
+    return {**_gasto_desde_props(nid, r.json().get("properties", {})), "notion_id": nid}
+
+# ── EDITAR CUALQUIER GASTO EN LENGUAJE NATURAL (v28.9.0) ──────────────────────
+# «cambia la compra del Oxxo del jueves a 200»: Groq dice cómo encontrar el gasto
+# (buscar) y qué cambiarle (cambios); aquí se busca de forma determinística en Notion
+# y la edición pasa por la misma propuesta con ✅/❌ que la edición del último gasto.
+EDIT_DIAS_DEFAULT = 45      # sin fecha, se busca en los últimos 45 días
+EDIT_MAX_OPCIONES = 6
+_edicion_candidatos: dict = {}   # uid → {"cands": [base...], "cambios": {...}, "ts"}
+
+def _filtrar_candidatos(gastos: list, buscar: dict) -> list:
+    """Filtra gastos (dicts base) por comercio (sin acentos, tolera erratas), monto y tarjeta.
+    Devuelve los que coinciden, del más reciente al más viejo."""
+    comercio = normalizar(str(buscar.get("comercio") or ""))
+    palabras = [w for w in re.split(r"\W+", comercio) if len(w) >= 3]
+    monto    = buscar.get("monto")
+    tarjeta  = buscar.get("tarjeta")
+    out = []
+    for g in gastos:
+        if monto is not None and abs((g.get("monto") or 0) - float(monto)) > 1:
+            continue
+        if tarjeta and g.get("tarjeta") != tarjeta:
+            continue
+        if comercio:
+            c = normalizar(g.get("concepto") or "").rstrip("*")
+            ok = comercio in c or (palabras and all(w in c for w in palabras))
+            if not ok:
+                ok = any(SequenceMatcher(None, comercio, w).ratio() >= 0.8 for w in c.split()) \
+                     or SequenceMatcher(None, comercio, c).ratio() >= 0.8
+            if not ok:
+                continue
+        out.append(g)
+    out.sort(key=lambda g: g.get("fecha") or "", reverse=True)
+    return out
+
+def buscar_gastos_para_editar(buscar: dict) -> list:
+    """Busca en Notion los gastos que describe `buscar` ({comercio, fecha, monto, tarjeta}).
+    Con fecha busca ese día y, si no hay nada, ±2 días; sin fecha, los últimos 45 días."""
+    hoy = datetime.datetime.now(zoneinfo.ZoneInfo("America/Mexico_City")).date()
+    fecha = None
+    try:
+        fecha = datetime.date.fromisoformat(str(buscar.get("fecha"))[:10]) if buscar.get("fecha") else None
+    except ValueError:
+        fecha = None
+    rangos = ([(fecha, fecha), (fecha - datetime.timedelta(days=2), fecha + datetime.timedelta(days=2))]
+              if fecha else [(hoy - datetime.timedelta(days=EDIT_DIAS_DEFAULT), hoy + datetime.timedelta(days=1))])
+    for desde, hasta in rangos:
+        pages = query_notion_db(NOTION_DATABASE_ID, {"and": [
+            {"property": "Fecha", "date": {"on_or_after": desde.isoformat()}},
+            {"property": "Fecha", "date": {"on_or_before": hasta.isoformat()}},
+        ]})
+        gastos = [_gasto_desde_props(pg["id"], pg.get("properties", {})) for pg in pages]
+        cands = _filtrar_candidatos(gastos, buscar)
+        if cands:
+            return cands
+    return []
+
+def _describir_busqueda(buscar: dict) -> str:
+    partes = []
+    if buscar.get("comercio"): partes.append(str(buscar["comercio"]))
+    if buscar.get("monto") is not None: partes.append(f"${float(buscar['monto']):,.0f}")
+    if buscar.get("fecha"):
+        try: partes.append(f"del {_fecha_compacta(buscar['fecha'])}")
+        except Exception: pass
+    if buscar.get("tarjeta"): partes.append(f"con {buscar['tarjeta']}")
+    return " ".join(partes) or "ese gasto"
+
+def _etiqueta_candidato(g: dict) -> str:
+    f = (g.get("fecha") or "")
+    try: f = _fecha_compacta(f)[:6]
+    except Exception: f = f[5:10]
+    return f"{f} · {(g.get('concepto') or '')[:18]} · ${g.get('monto', 0):,.0f}"
+
+async def _proponer_edicion(update, context, uid, base: dict, cambios: dict):
+    """Muestra la propuesta de cambio con ✅/❌ (staging) o, sin cambios, pregunta qué cambiar.
+    El gasto queda como «el de la conversación», así «ponle 200» edita ese."""
+    guardar_contexto(uid, base)
+    if not cambios:
+        _staged_edits.pop(uid, None)
+        await _responder(update, context,
+            msg_gasto(base, notion_id=base.get("notion_id"), header="🔎 Encontré este gasto")
+            + "\n\n¿Qué le cambio? Dime, por ejemplo, «ponle 200» o «era con BBVA12».",
+            parse_mode="Markdown")
+        agregar_historial(uid, "assistant",
+            f"Encontré {base.get('concepto')} ${base.get('monto', 0):,.0f} del {base.get('fecha')}. Pregunté qué cambiarle.")
+        return
+    staged = _staged_edits.get(uid, {})
+    if staged and staged.get("base", {}).get("notion_id") != base.get("notion_id"):
+        staged = {}
+    campos = {**staged.get("campos", {}), **cambios}
+    base_s = staged.get("base") or base
+    preview = _editar_gasto_local(base_s, campos)
+    _staged_edits[uid] = {"campos": campos, "base": base_s}
+    kb = InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ Confirmar", callback_data="edicion_confirm"),
+        InlineKeyboardButton("❌ Cancelar",  callback_data="edicion_cancel"),
+    ]])
+    resumen = _resumen_cambios(base_s, campos)
+    await _responder(update, context,
+        msg_gasto(preview, notion_id=base_s.get("notion_id"), header="📝 Propuesta de cambio")
+        + (f"\n\n{_esc_md(resumen)}" if resumen else ""),
+        reply_markup=kb, parse_mode="Markdown")
+    agregar_historial(uid, "assistant",
+        f"Propuse cambiar {base_s.get('concepto')} del {base_s.get('fecha')}: {json.dumps(campos, ensure_ascii=False)}.")
+
+async def iniciar_edicion_buscada(update, context, uid, payload: dict):
+    """«cambia la compra del Oxxo del jueves a 200»: busca el gasto y propone el cambio."""
+    buscar, cambios = payload.get("buscar") or {}, payload.get("cambios") or {}
+    if not buscar:
+        # «cámbialo a 400» sin gasto en RAM (p. ej. tras un reinicio): el último de la memoria
+        nid = (mem_get_gasto(uid) or {}).get("notion_id")
+        base = await asyncio.to_thread(_base_desde_notion, nid) if nid else None
+        if not base:
+            await update.message.reply_text(
+                "🤔 ¿Cuál gasto? Dime el comercio o la fecha, por ejemplo «el Oxxo de ayer».")
+            _marcar_aclaracion(uid, "Pregunté cuál gasto quiere editar.")
+            return
+        await _proponer_edicion(update, context, uid, base, cambios)
+        return
+    cands = await asyncio.to_thread(buscar_gastos_para_editar, buscar)
+    desc = _describir_busqueda(buscar)
+    if not cands:
+        await update.message.reply_text(
+            f"🤔 No encontré «{desc}». ¿Me das otra pista? (el comercio, la fecha o el monto)")
+        _marcar_aclaracion(uid, f"No encontré {desc}; pedí otra pista.")
+        return
+    if len(cands) == 1:
+        await _proponer_edicion(update, context, uid, cands[0], cambios)
+        return
+    cands = cands[:EDIT_MAX_OPCIONES]
+    _edicion_candidatos[uid] = {"cands": cands, "cambios": cambios, "ts": time.time()}
+    filas = [[InlineKeyboardButton(_etiqueta_candidato(g), callback_data=f"edsel_{i}")]
+             for i, g in enumerate(cands)]
+    filas.append([InlineKeyboardButton("✖️ Ninguno", callback_data="edsel_x")])
+    await update.message.reply_text(f"Encontré {len(cands)} que coinciden con {desc}. ¿Cuál es?",
+                                    reply_markup=InlineKeyboardMarkup(filas))
+    agregar_historial(uid, "assistant", f"Mostré {len(cands)} opciones de {desc} para elegir cuál editar.")
+
+async def callback_edicion_seleccion(update, context):
+    """Botones «¿Cuál es?» de la edición en lenguaje natural."""
+    query = update.callback_query
+    await query.answer()
+    uid = query.from_user.id
+    if uid not in USUARIOS_AUTORIZADOS:
+        return
+    pend = _edicion_candidatos.pop(uid, None)
+    await query.edit_message_reply_markup(reply_markup=None)
+    if query.data == "edsel_x" or not pend or time.time() - pend["ts"] > 1800:
+        await query.message.reply_text("Va, no cambio nada." if query.data == "edsel_x"
+                                       else "⚠️ Esa lista ya expiró. Pídemelo otra vez.")
+        return
+    try:
+        base = pend["cands"][int(query.data.split("_", 1)[1])]
+    except (ValueError, IndexError):
+        return
+    await _proponer_edicion(update, context, uid, base, pend["cambios"])
+
+# ── CHARLA (saludos, «¿qué puedes hacer?», gracias) ───────────────────────────
+def charlar_groq(texto: str, historial: list = None):
+    """Respuesta corta y natural cuando el mensaje no es gasto, consulta ni edición.
+    Nunca da cifras: los números solo salen de consultas a Notion."""
+    ctx = "\n".join(f"{m['role']}: {m['content']}" for m in (historial or [])[-HIST_TURNOS:])
+    prompt = f"""Eres Cuchibot, el bot de Telegram con el que Jordi y Nane llevan sus gastos (los guarda en Notion).
+Platicas en español mexicano, cálido y breve, como un amigo: 1 a 3 frases, máximo un emoji.
+Lo que sabes hacer, todo platicando, por texto o voz: registrar gastos («gasté 200 en el súper»), leer tickets por foto, responder preguntas («¿cuánto llevamos este mes en restaurantes?»), corregir cualquier gasto («cambia el Oxxo del jueves a 200», «el Costco del 15 era con BBVA12»), sugerir categorías, metas, ingreso estimado y reportes.
+REGLAS: nunca des cifras ni datos de gastos (si los piden, sugiere preguntarlo tal cual). Nunca digas que registraste, editaste o borraste algo. Si el mensaje parece un gasto o una corrección incompleta, pide el dato que falta.
+{('Conversación reciente:' + chr(10) + ctx) if ctx else ''}
+Mensaje: "{texto}"
+Responde solo con tu mensaje."""
+    return groq_completar(prompt, 200)
+
+# ── ACLARACIONES («¿de cuánto fue?») ──────────────────────────────────────────
+_aclaracion_pendiente: dict = {}   # uid → epoch: el bot acaba de hacer una pregunta
+ACLARACION_TTL = 600
+
+def _marcar_aclaracion(uid: int, nota: str):
+    _aclaracion_pendiente[uid] = time.time()
+    agregar_historial(uid, "assistant", nota)
+
+def hay_aclaracion_pendiente(uid: int) -> bool:
+    return time.time() - _aclaracion_pendiente.get(uid, 0) < ACLARACION_TTL
 
 def _valor_actual(base, campo):
     if campo == "monto":
@@ -5459,9 +5737,16 @@ def _chequeo_servicios() -> str:
     if not GROQ_API_KEY:
         lineas.append("⚪ Groq: sin GROQ_API_KEY (bot en modo parser clásico)")
     else:
-        r = groq_completar("Responde solo: OK", 20)
-        lineas.append(f"{'🟢' if r else '🔴'} Texto · `{GROQ_MODELO_TEXTO}`"
-                      + ("" if r else " — NO RESPONDE, las consultas no funcionan"))
+        # Cada escalón por separado: si uno cae, el otro lo cubre, pero hay que saberlo
+        for etiqueta, modelo in (("Texto", GROQ_MODELO_TEXTO), ("Rápido", GROQ_MODELO_RAPIDO)):
+            try:
+                r = _groq_chat(modelo, [{"role": "user", "content": "Responde solo: OK"}], 20,
+                               GROQ_REASONING_EFFORT)
+                nota = ""
+            except Exception as e:
+                r, nota = None, (" — sin cuota por hoy (429), lo cubre el otro" if _es_rate_limit(e)
+                                 else " — NO RESPONDE, lo cubre el otro escalón")
+            lineas.append(f"{'🟢' if r else '🔴'} {etiqueta} · `{modelo}`{nota}")
         try:
             ids = [m.id for m in get_groq().models.list().data]
             for etiqueta, modelo in (("Visión", GROQ_MODELO_VISION), ("Audio", GROQ_MODELO_AUDIO)):
@@ -5786,6 +6071,7 @@ def main():
     global _conv_prueba, _conv_corregir
     _conv_prueba, _conv_corregir = conv_prueba, conv_corregir
     app.add_handler(CallbackQueryHandler(callback_edicion,         pattern="^edicion_"))
+    app.add_handler(CallbackQueryHandler(callback_edicion_seleccion, pattern="^edsel_"))
     app.add_handler(CallbackQueryHandler(callback_sugerencia,      pattern="^sugcat_"))
     app.add_handler(CallbackQueryHandler(callback_sandbox_edicion, pattern="^sandbox_"))
     app.add_handler(CallbackQueryHandler(callback_propuesta,       pattern="^propuesta_"))

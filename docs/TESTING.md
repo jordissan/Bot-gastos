@@ -53,6 +53,18 @@ En logs de Render confirmar:
 **Esperado:** «💡 … te sugiero» con una subcategoría y presupuesto que existen (p. ej. Libros / Ezra), una línea de por qué y botones ✅ Usar esta · 🔄 Otra · ✖️ Dejarla. «🔄 Otra» da una distinta. «✅ Usar esta» → «✏️ Gasto actualizado» y aviso a la pareja. «✖️ Dejarla» no toca Notion.
 **No debe disparar:** `"¿cuánto gasté en la categoría Despensa?"` (es consulta).
 
+### 1i. Editar cualquier gasto platicando (v28.9.0)
+**Input 1:** `"cambia la compra del Oxxo del jueves a 200"` (con un Oxxo registrado ese jueves).
+**Esperado:** «📝 Propuesta de cambio» con el Oxxo correcto, la línea «Monto: $X → $200» y ✅/❌. ✅ → «✏️ Gasto actualizado» y aviso a la pareja.
+**Input 2:** `"quiero corregir el súper de ayer"` → «🔎 Encontré este gasto… ¿Qué le cambio?». Luego `"era con BBVA12"` → propuesta sobre ESE gasto (no el último registrado).
+**Input 3:** si hay 2+ Oxxos que coinciden → botones «¿Cuál es?» con fecha · concepto · monto, y «✖️ Ninguno».
+**Input 4:** `"cambia el Starbucks del 3 de marzo"` sin ese gasto → «🤔 No encontré…» y pide otra pista; la respuesta («era el 4») se combina con la pregunta.
+
+### 1j. Aclaraciones y charla (v28.9.0)
+**Input:** `"cargué gasolina"` → el bot pregunta «¿De cuánto fue?». Responder `"500 BBVA12"` → registra Gasolina $500 BBVA12 (no el parser estricto con concepto «500»).
+**Input:** `"hola"`, `"gracias"`, `"¿qué puedes hacer?"` → respuesta corta y natural, sin cifras inventadas (antes: «🤔 No entendí»).
+**`/diagnostico`:** muestra dos renglones de texto: «Texto · gpt-oss-120b» y «Rápido · gpt-oss-20b», ambos 🟢.
+
 ---
 
 ## 2. Ciclos de pago — verificación de asignación
