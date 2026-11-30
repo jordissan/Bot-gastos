@@ -908,3 +908,68 @@ def test_bloques_reporte_coherentes():
     assert "Por tarjeta" not in h and "?" not in h.split("Tarjeta")[1]
     for bloque in h.split("<pre>")[1:]:
         assert all(len(l) <= bot.TABLA_ANCHO for l in bloque.split("</pre>")[0].splitlines())
+
+
+# ── v28.13.1: corregir el ticket pendiente antes de confirmar ───────────────
+def test_categoria_en_texto():
+    c = bot._categoria_en_texto("Sólo cambia las categorías a restaurantes, lo demás está bien")
+    assert c == {"subcategoria": "Restaurantes", "presupuesto": "Restaurantes"}
+    assert bot._categoria_en_texto("Cambia las categorías a restaurante") == c
+    assert bot._categoria_en_texto("cambia el monto a 300") == {}
+    assert bot._categoria_en_texto("hola") == {}
+
+def _ticket():
+    return {"concepto": "Carnitas Quiroga*", "monto": 245.0, "fecha": "2026-11-30", "tarjeta": "HEYB25",
+            "mes": "ENE27", "subcategoria": "Abarrotes", "presupuesto": "Despensa", "seguro": False,
+            "productos": [{"nombre": "Guacamole", "precio": 55.0}]}
+
+def _fake_foto(texto_user_data):
+    import asyncio, time
+    from types import SimpleNamespace
+
+    class Msg:
+        def __init__(self): self.enviados = []
+        async def reply_text(self, txt, **kw):
+            self.enviados.append(txt)
+            return SimpleNamespace(chat_id=1, message_id=99)
+
+    class Bot:
+        async def edit_message_reply_markup(self, **kw): pass
+
+    uid = next(iter(bot.USUARIOS_AUTORIZADOS))
+    msg = Msg()
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=uid), message=msg)
+    context = SimpleNamespace(user_data={"gasto_foto": _ticket(), "foto_msg": (1, 5), "foto_ts": time.time()},
+                              bot=Bot())
+    return update, context, msg
+
+def test_foto_texto_solo_cambia_categoria_del_ticket():
+    import asyncio
+    update, context, msg = _fake_foto(None)
+    llamadas = []
+    viejo = bot._procesar_conversacion
+    bot._procesar_conversacion = lambda *a, **k: llamadas.append(a)   # no debe tocar otro gasto
+    try:
+        r = asyncio.run(bot._foto_texto(update, context, "Sólo cambia las categorías a restaurantes"))
+    finally:
+        bot._procesar_conversacion = viejo
+    g = context.user_data["gasto_foto"]
+    assert r == bot.FOTO_CONFIRMAR and not llamadas
+    assert (g["subcategoria"], g["presupuesto"]) == ("Restaurantes", "Restaurantes")
+    t = _ticket()
+    assert all(g[k] == t[k] for k in ("concepto", "monto", "fecha", "tarjeta", "mes", "productos"))
+    assert "Cambié" in msg.enviados[-1]
+
+def test_foto_texto_ticket_viejo_sigue_flujo_normal():
+    import asyncio
+    update, context, msg = _fake_foto(None)
+    context.user_data["foto_ts"] = 0
+    llamadas = []
+    async def fake(*a, **k): llamadas.append(a)
+    viejo = bot._procesar_conversacion
+    bot._procesar_conversacion = fake
+    try:
+        asyncio.run(bot._foto_texto(update, context, "gasté 200 en el oxxo"))
+    finally:
+        bot._procesar_conversacion = viejo
+    assert llamadas and "gasto_foto" not in context.user_data

@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-11-30 — v28.13.2: corregir el ticket antes de confirmarlo
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-hegxhp` → PR #20 a main (junto con v28.13.1) |
+| Tests | 129 passed |
+| Deploy | Auto Deploy de Render al hacer merge |
+
+**Qué cambió:** con el preview de un ticket esperando, el texto o la voz corrigen SOLO ese ticket («solo cambia la categoría a restaurantes»). Antes se iba a editar el último gasto guardado (otro).
+
+**Verificar:** caso «Corregir ticket antes de confirmar» de `docs/TESTING.md`.
+
+---
+
 ## 2026-11-30 — v28.13.1: reporte semanal en 3 bloques
 
 | Item | Estado |

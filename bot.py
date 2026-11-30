@@ -4162,16 +4162,118 @@ async def handle_foto(update, context):
         "productos": productos,
     }
     context.user_data["gasto_foto"] = gasto
+    context.user_data["foto_msg"] = (msg_espera.chat_id, msg_espera.message_id)
+    context.user_data["foto_ts"] = time.time()
     aviso = "\n⚠️ Categoría inferida." if not seguro else ""
-    kb = InlineKeyboardMarkup([[
-        InlineKeyboardButton("✅ Confirmar", callback_data="foto_confirmar"),
-        InlineKeyboardButton("❌ Cancelar",  callback_data="foto_cancelar"),
-    ]])
     await msg_espera.edit_text(
         msg_gasto_html(gasto, header="📋 Resumen del ticket", aviso=aviso, productos=productos),
-        parse_mode="HTML", reply_markup=kb
+        parse_mode="HTML", reply_markup=_KB_FOTO
     )
     return FOTO_CONFIRMAR
+
+FOTO_PENDIENTE_SEG = 30 * 60   # un ticket sin confirmar deja de atrapar mensajes tras 30 min
+
+_KB_FOTO = InlineKeyboardMarkup([[
+    InlineKeyboardButton("✅ Confirmar", callback_data="foto_confirmar"),
+    InlineKeyboardButton("❌ Cancelar",  callback_data="foto_cancelar"),
+]])
+
+def _categoria_en_texto(texto: str) -> dict:
+    """«cambia la categoría a restaurantes» → {subcategoria, presupuesto} del catálogo.
+    Determinístico, sin Groq. Solo si el mensaje habla de categoría y nombra una existente
+    (acepta singular: «restaurante»). Un nombre que es subcategoría y presupuesto a la vez
+    va en los dos; una subcategoría sola arrastra su presupuesto."""
+    t = normalizar(texto)
+    if not re.search(r"\bcategor|\bponl[oa] en\b|\bes de\b|\bera de\b", t):
+        return {}
+    mejor = None
+    for nombre in set(SC) | set(PR):
+        n = normalizar(nombre)
+        variantes = {n, n[:-1] if n.endswith("s") else n, n[:-2] if n.endswith("es") else n}
+        if any(len(v) >= 3 and re.search(rf"\b{re.escape(v)}\b", t) for v in variantes):
+            if not mejor or len(nombre) > len(mejor):
+                mejor = nombre
+    if not mejor:
+        return {}
+    campos = {}
+    if mejor in SC:
+        campos["subcategoria"] = mejor
+    if mejor in PR:
+        campos["presupuesto"] = mejor
+    return campos
+
+def _describir_cambios_foto(antes: dict, despues: dict) -> str:
+    nombres = {"concepto": "concepto", "monto": "monto", "fecha": "fecha", "tarjeta": "tarjeta",
+               "subcategoria": "categoría", "presupuesto": "presupuesto"}
+    hechos = [f"{etq} → {despues[k]}" for k, etq in nombres.items() if antes.get(k) != despues.get(k)]
+    return ", ".join(hechos)
+
+async def _foto_texto(update, context, txt: str):
+    """Texto o voz mientras un ticket espera Confirmar/Cancelar: casi siempre es una
+    corrección del ticket («solo cambia la categoría a restaurantes»). Se aplica SOLO lo
+    que pidió sobre el ticket pendiente, sin tocar Notion ni otro gasto."""
+    gasto = context.user_data.get("gasto_foto")
+    if not gasto or time.time() - context.user_data.get("foto_ts", 0) > FOTO_PENDIENTE_SEG:
+        # Ticket olvidado (o perdido en un reinicio): el mensaje sigue su camino normal.
+        context.user_data.pop("gasto_foto", None)
+        await _procesar_conversacion(update, context, txt, update.effective_user.id)
+        return ConversationHandler.END
+    # Sin números = solo habla de la categoría; con números (monto, fecha) decide Groq.
+    campos = {} if re.search(r"\d", txt) else _categoria_en_texto(txt)
+    if not campos and GROQ_API_KEY:
+        tipo, payload = await asyncio.to_thread(clasificar_mensaje_groq, txt, gasto)
+        if tipo == "edicion" and payload:
+            campos = payload
+        elif tipo == "consulta":
+            await responder_consulta_groq(txt, update.effective_user.id, update, context)
+            return FOTO_CONFIRMAR
+    if not campos:
+        await update.message.reply_text(
+            "📋 Tienes un ticket pendiente. Toca ✅ Confirmar o ❌ Cancelar, "
+            "o dime qué le cambio (ej. «la categoría es Restaurantes»).")
+        return FOTO_CONFIRMAR
+    nuevo = _editar_gasto_local(gasto, campos)
+    nuevo["productos"] = gasto.get("productos") or []
+    if campos.get("subcategoria") or campos.get("presupuesto"):
+        nuevo["seguro"] = True
+    hecho = _describir_cambios_foto(gasto, nuevo)
+    if not hecho:
+        await update.message.reply_text("👌 El ticket ya estaba así. Toca ✅ Confirmar para guardarlo.")
+        return FOTO_CONFIRMAR
+    context.user_data["gasto_foto"] = nuevo
+    context.user_data["foto_ts"] = time.time()
+    texto_prev = msg_gasto_html(nuevo, header="📋 Resumen del ticket", aviso=f"\n✏️ Cambié: {hecho}.",
+                                productos=nuevo["productos"])
+    chat_id, msg_id = context.user_data.get("foto_msg", (None, None))
+    try:
+        await context.bot.edit_message_reply_markup(chat_id=chat_id, message_id=msg_id, reply_markup=None)
+    except Exception:
+        pass
+    m = await update.message.reply_text(texto_prev, parse_mode="HTML", reply_markup=_KB_FOTO)
+    context.user_data["foto_msg"] = (m.chat_id, m.message_id)
+    return FOTO_CONFIRMAR
+
+async def handle_foto_texto(update, context):
+    if update.effective_user.id not in USUARIOS_AUTORIZADOS:
+        return FOTO_CONFIRMAR
+    return await _foto_texto(update, context, update.message.text.strip())
+
+async def handle_foto_voz(update, context):
+    if update.effective_user.id not in USUARIOS_AUTORIZADOS:
+        return FOTO_CONFIRMAR
+    voz = update.message.voice or update.message.audio
+    if not voz or not GROQ_API_KEY:
+        return FOTO_CONFIRMAR
+    try:
+        file = await context.bot.get_file(voz.file_id)
+        texto = await asyncio.to_thread(groq_transcribir, bytes(await file.download_as_bytearray()), "audio.ogg")
+    except Exception:
+        texto = ""
+    if not texto:
+        await update.message.reply_text("🤔 No pude entender el audio. Intenta de nuevo.")
+        return FOTO_CONFIRMAR
+    await update.message.reply_text(f"🎤 Entendí: {texto}")
+    return await _foto_texto(update, context, texto)
 
 async def callback_foto(update, context):
     query = update.callback_query
@@ -6482,7 +6584,11 @@ def main():
     )
     conv_foto = ConversationHandler(
         entry_points=[MessageHandler(filters.PHOTO, handle_foto)],
-        states={FOTO_CONFIRMAR: [CallbackQueryHandler(callback_foto, pattern="^foto_")]},
+        states={FOTO_CONFIRMAR: [
+            CallbackQueryHandler(callback_foto, pattern="^foto_"),
+            MessageHandler(filters.TEXT & ~filters.COMMAND, handle_foto_texto),
+            MessageHandler(filters.VOICE | filters.AUDIO, handle_foto_voz),
+        ]},
         fallbacks=[CommandHandler("cancelar", cancelar)], allow_reentry=True,
     )
     conv_gasto = ConversationHandler(
