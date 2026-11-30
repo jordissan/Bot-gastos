@@ -48,6 +48,13 @@ En logs de Render confirmar:
 - «borra el último gasto» → pide confirmación con botones; «Sí, eliminar» funciona.
 - «gasté 350 en una prueba de laboratorio» → se registra como gasto (no abre el sandbox).
 
+### 1h. Sugerir categoría (v28.8.0)
+**Input:** registrar `"Combel 290"` y luego `"es un libro infantil para Ezra, ¿en qué categoría me recomiendas ponerlo?"`
+**Esperado:** «💡 … te sugiero» con una subcategoría y presupuesto que existen (p. ej. Libros / Ezra), una línea de por qué y botones ✅ Usar esta · 🔄 Otra · ✖️ Dejarla. «🔄 Otra» da una distinta. «✅ Usar esta» → «✏️ Gasto actualizado» y aviso a la pareja. «✖️ Dejarla» no toca Notion.
+**No debe disparar:** `"¿cuánto gasté en la categoría Despensa?"` (es consulta).
+
+---
+
 ## 2. Ciclos de pago — verificación de asignación
 
 ### 2a. Compra con BBVA12 en día ≥ 12

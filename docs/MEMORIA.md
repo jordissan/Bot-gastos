@@ -10,6 +10,14 @@
 
 ---
 
+## 2026-11-29 — Sugerir categoría al corregir (v28.8.0)
+
+**Pedido de Jordi:** el ticket de Combel (libro infantil para Ezra, FIL) se guardó como Abarrotes/Despensa. Quiere decirle al bot qué fue y que le recomiende categoría; él decide si la acepta o pide otra.
+**Decisión:** el bot solo propone combinaciones del catálogo existente (`SC`/`PR`), validadas en código: nunca crea categorías (eso sería cambio de estructura en «Sistema (no tocar)»). Nada se escribe hasta que el usuario acepta; la escritura reusa `aplicar_edicion_contextual`, así no hay otra ruta de PATCH. El prompt lleva las reglas de la casa (todo lo de Ezra va al presupuesto Ezra; limpieza → Servicios).
+**Detalle:** detector determinístico primero (tema «categoría/clasificar/presupuesto» + verbo de pedir), excluyendo consultas («cuánto gasté…»). Las respuestas «sí / otra / déjala» se leen por texto también, porque Jordi dicta por voz.
+
+---
+
 ## 2026-11-28 — Comandos en lenguaje natural (v28.7.0)
 
 **Pedido de Jordi:** por voz dijo «corre una prueba» y el bot respondió «No entendí». Decir o escribir el comando en palabras debe ser igual que usar la diagonal.

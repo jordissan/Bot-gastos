@@ -15,7 +15,7 @@
 
 Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Notion como fuente de verdad. Entiende lenguaje natural (texto y voz), lee tickets por foto, responde preguntas sobre finanzas y manda reportes automáticos. Corre 24/7 en Render.com con Docker.
 
-**Versión actual:** 28.7.1
+**Versión actual:** 28.8.0
 **Esquema:** `MAJOR` = nuevo dominio/capacidad estructural · `MINOR` = feature individual · `PATCH` = fix o ajuste
 
 ---
@@ -222,6 +222,7 @@ MSIs con formato `"Concepto X/Total"` (ej. `"MacBook Pro 4/18"`).
 - **Edición contextual**: justo después de registrar, "cámbialo a 400" / "ponlo en restaurantes" edita el `last_gasto` en RAM.
 - `/corregir` y edición contextual comparten la misma ruta interna de PATCH (`base + campos`), para evitar divergencias.
 - **`/eliminar`**: archiva el último gasto (pide confirmación).
+- **Sugerir categoría** (v28.8.0): después de registrar, «es un libro infantil, ¿en qué categoría lo pongo?» → el bot propone subcategoría + presupuesto **del catálogo existente** (`SC`/`PR`) con una línea de por qué, y botones ✅ Usar esta · 🔄 Otra · ✖️ Dejarla (también por texto: «sí», «otra, algo de Ezra», «déjala así»). Solo al aceptar se edita, por `aplicar_edicion_contextual` (y se guarda en Aprendizaje). Detector determinístico `pide_sugerencia_categoria` + intención `sugerir_categoria` de Groq como respaldo; `sugerir_categoria_groq` valida contra el catálogo y no repite las descartadas. Estado en `_sugerencias_cat` (RAM, 30 min). Si no hay gasto en RAM (reinicio), relee el último de Notion con `_base_desde_notion`.
 
 ### 8. Reportes automáticos
 
