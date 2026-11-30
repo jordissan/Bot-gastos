@@ -71,6 +71,13 @@ Causa: la relación Presupuesto apunta a una página que no está en la BD Presu
 
 ## Problemas con Groq
 
+### El bot «olvida» la conversación después de un reinicio — v28.10.0
+**Causa:** `_escribir_memoria_notion` cortaba el JSON a 1,900 caracteres a media cadena cuando la memoria crecía (8 turnos + 10 resultados ya pasaban). El JSON quedaba inválido y `mem_cargar` devolvía memoria vacía.
+**Fix:** `_memoria_a_rich_text` parte el JSON en varios trozos de rich_text y, si aún no cabe, recorta turnos/resultados, nunca el texto.
+
+### «El más caro» respondía con una lista vieja — v28.10.0
+**Causa:** `_manejar_referencia` interceptaba cualquier mensaje con «más caro» y usaba `last_results`. **Fix:** solo si el mensaje es corto (≤5 palabras) o dice «de esos / de la lista».
+
 ### «Sin gastos que coincidan» debajo de una tabla llena — v28.9.1
 **Síntoma:** «¿cuál es el método de pago de Gloria?» respondía con la tabla de todo el ciclo y «Sin gastos que coincidan». Responder (deslizar) a un mensaje del bot con «dame los detalles de este gasto» daba lo mismo.
 **Causa:** el planner no ponía nombres de personas en `comercio`, así que traía todo el ciclo activo (ENE27) y el redactor no veía a Gloria (el gasto era de NOV26). El bot además ignoraba `reply_to_message`.

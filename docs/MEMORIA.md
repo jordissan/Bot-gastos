@@ -10,6 +10,16 @@
 
 ---
 
+## 2026-11-30 — Conversación de siguiente nivel (v28.10.0)
+
+**Pedido de Jordi:** «análisis profundo… desde los sesgos que yo tengo… que de verdad esté en un siguiente nivel la forma en que Nane y yo interactuamos».
+**Lectura de cómo lo usan (los «sesgos»):** hablan por voz y se corrigen a media frase; señalan («ese», «el segundo», «este gasto») en vez de describir; responden (deslizar) a los mensajes del bot, sobre todo Nane a los avisos de gastos de Jordi; esperan que el bot se acuerde de lo que acaba de pasar, aunque Render se haya reiniciado; y quieren poder arrepentirse («no, déjalo como estaba»).
+**Hallazgos en el código:** (1) la memoria persistente se corrompía al pasar de 1,900 caracteres, así que tras cada reinicio el bot olvidaba todo; (2) el bot no sabía a qué mensaje se respondía; (3) «el segundo» solo funcionaba para pedir links; (4) solo se podía borrar el último gasto; (5) no había deshacer; (6) «más caro» secuestraba consultas nuevas; (7) el redactor de consultas no veía la conversación y contestaba sin continuidad.
+**Decisión:** concepto de «gasto en foco» (último registrado, mostrado, editado o citado) + última lista numerada como contexto del clasificador. Identificar un gasto es determinístico cuando se puede (enlace de Notion en el mensaje citado, número de la lista) y por búsqueda cuando no. Toda escritura sigue con confirmación ✅/❌; borrar = archivar.
+**Descartado por ahora:** varias intenciones en un solo mensaje («registra el Oxxo y dime cuánto llevamos»). Duplica llamadas y complica la confirmación; se atiende la primera. Si se vuelve frecuente, es el siguiente paso.
+
+---
+
 ## 2026-11-30 — Bot más conversacional, siempre gratis (v28.9.0)
 
 **Pedido de Jordi:** que el bot sea mucho más conversacional, sobre todo para corregir cualquier gasto platicando («cambia la compra del Oxxo del jueves», «modifica esto») sin comandos, y que **nunca le cueste**.

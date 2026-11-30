@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-11-30 — v28.10.0: conversación de siguiente nivel
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-avibcy` → PR a main (v28.9.0 #14 y v28.9.1 #15 ya en main) |
+| Tests | ✅ 112/112 + simulación de conversación completa (responder a aviso → editar → deshacer → «el segundo» → borrar) |
+
+- Responder a una ficha de gasto = ese gasto (por el enlace de Notion). «El segundo», «el de Temu» sobre la última lista. Borrar cualquier gasto platicando (archiva). Deshacer la última edición.
+- Fix: la memoria persistente se corrompía al pasar de 1,900 caracteres (olvidaba todo tras reiniciar). Fix: «más caro» ya no secuestra consultas nuevas.
+- Las respuestas a consultas ven la conversación reciente (solo para continuidad; las cifras siguen saliendo de Notion).
+- [ ] Tras el deploy: caso 1k de `docs/TESTING.md`.
+- Siguiente paso posible: varias intenciones en un mensaje (ver MEMORIA).
+
+---
+
 ## 2026-11-30 — v28.9.1: ver un gasto y responder a mensajes
 
 | Item | Estado |
