@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-11-30 — v28.12.0: lista de consulta agrupada por categoría
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-avibcy` → PR a main |
+| Tests | 120 passed |
+| Deploy | Auto Deploy de Render al hacer merge |
+
+**Qué cambió:** en las consultas con lista de gastos (modo detalle), todo sale en UN solo bloque monoespaciado agrupado por categoría (presupuesto): subtítulo «Despensa · $834», sus gastos debajo, grupos de mayor a menor, total general al final. Abajo va una sola frase de comentario del LLM. El prompt prohíbe tablas Markdown y `_limpiar_tablas_md` quita las que se cuelen (y las negritas).
+
+**Verificar:** «¿cuánto gasté esta semana?» → bloque agrupado + 1 frase, sin tablas con «|».
+
+---
+
 ## 2026-11-30 — v28.11.0: varias peticiones en un mensaje
 
 | Item | Estado |

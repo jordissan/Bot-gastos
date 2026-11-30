@@ -843,3 +843,24 @@ class TestEstrictoNoSecuestraEdiciones:
     def test_gastos_estrictos_siguen(self):
         for t in ("Oxxo 45", "Starbucks 150 BBVA05", "Super 350 ayer", "pago luz 600", "Gloria 400 EFVO"):
             assert bot._parece_gasto_estricto(t), t
+
+
+# ── v28.12.0: lista de consulta agrupada por categoría ─────────────────────
+def test_tabla_por_categoria_agrupa_y_ordena():
+    it = [("Oxxo", 404, "2026-11-26", "Despensa"), ("Temu", 451, "2026-11-26", "Ezra"),
+          ("Soriana Bugambilias", 430, "2026-11-25", "Despensa"), ("Uber", 120, "2026-11-27", "")]
+    t = bot._tabla_por_categoria(it, total=1405, totales_cat={"Despensa": 834})
+    lineas = t.split("\n")
+    assert lineas[0] == "Despensa · $834"
+    assert "Ezra · $451" in lineas and "Sin categoría · $120" in lineas
+    assert lineas.index("Ezra · $451") < lineas.index("Sin categoría · $120")
+    assert lineas[-1].startswith("Total") and lineas[-1].endswith("$1,405")
+    assert all(len(l) <= bot.TABLA_ANCHO for l in lineas)
+
+def test_tabla_por_categoria_vacia():
+    assert bot._tabla_por_categoria([]) == ""
+
+def test_limpiar_tablas_md():
+    txt = "Despensa pesa más.\n\n| Cat | Monto |\n|---|---|\n| Despensa | $834 |\n**ojo**"
+    assert bot._limpiar_tablas_md(txt) == "Despensa pesa más.\n\nojo"
+    assert bot._limpiar_tablas_md("Todo bien.") == "Todo bien."

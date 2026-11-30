@@ -10,6 +10,14 @@
 
 ---
 
+## 2026-11-30 — Lista de consulta agrupada por categoría (v28.12.0)
+
+- Jordi vio que el bloque de código se ve bien, pero el LLM agregaba abajo una tabla Markdown («| Categoría | Monto |») que Telegram no pinta. Eligió la opción de juntar todo en un solo bloque agrupado por categoría.
+- Decisión: la agrupación se arma en código (`_tabla_por_categoria`), nunca la escribe el LLM. El total de cada categoría sale de `por_categoria` (total real aunque la lista venga recortada a 20).
+- El LLM solo escribe una frase. Doble defensa contra tablas: regla en el prompt + `_limpiar_tablas_md`.
+
+---
+
 ## 2026-11-30 — Varias peticiones en un mensaje (v28.11.0)
 
 **Pedido de Jordi:** que atienda dos peticiones en un mismo mensaje, si es sostenible con la infraestructura gratis.
