@@ -10,6 +10,17 @@
 
 ---
 
+## 2026-11-30 — Bot más conversacional, siempre gratis (v28.9.0)
+
+**Pedido de Jordi:** que el bot sea mucho más conversacional, sobre todo para corregir cualquier gasto platicando («cambia la compra del Oxxo del jueves», «modifica esto») sin comandos, y que **nunca le cueste**.
+**Factibilidad:** sí. Groq gratis da por modelo ~1,000 llamadas y ~200k tokens al día; cada consulta con contexto gasta 2 llamadas de 3–5k tokens. Render y Notion no limitan (el trabajo pesado es de Groq). Garantía de costo cero: no hay tarjeta en Groq, Render ni Notion; si se acaba lo gratis, el servicio deja de contestar, no cobra.
+**Opciones evaluadas:** (1) conversación ligera con escalones de modelo — elegida; (2) lo mismo + Gemini Flash gratis de respaldo — más resiliente pero otra cuenta/clave; (3) agente libre con herramientas — gasta 3–5× tokens, exagerado para el plan gratis.
+**Decisión (Jordi):** opción 1. El modelo rápido (`gpt-oss-20b`) clasifica, planea y hace insights; el de texto (`gpt-oss-120b`) redacta y platica. Como la cuota es por modelo, el límite casi se duplica. 429 → pausa ese modelo y usa el otro; si caen los dos, parser clásico.
+**Diseño de la edición:** Groq solo dice cómo encontrar el gasto (`buscar`) y qué cambiar (`cambios`); la búsqueda en Notion es determinística (día exacto → ±2 días → últimos 45 días; comercio sin acentos y con tolerancia a erratas). Siempre propuesta con ✅/❌ antes de escribir; misma ruta de PATCH que /corregir. Si no dice qué cambiar, el bot muestra el gasto y pregunta; ese gasto queda como «el de la conversación».
+**Si en el futuro Groq recorta el plan gratis:** la opción 2 (Gemini de respaldo) es el siguiente paso, no un plan de pago.
+
+---
+
 ## 2026-11-29 — Sugerir categoría al corregir (v28.8.0)
 
 **Pedido de Jordi:** el ticket de Combel (libro infantil para Ezra, FIL) se guardó como Abarrotes/Despensa. Quiere decirle al bot qué fue y que le recomiende categoría; él decide si la acepta o pide otra.

@@ -15,7 +15,7 @@
 
 Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Notion como fuente de verdad. Entiende lenguaje natural (texto y voz), lee tickets por foto, responde preguntas sobre finanzas y manda reportes automáticos. Corre 24/7 en Render.com con Docker.
 
-**Versión actual:** 28.8.0
+**Versión actual:** 28.9.0
 **Esquema:** `MAJOR` = nuevo dominio/capacidad estructural · `MINOR` = feature individual · `PATCH` = fix o ajuste
 
 ---
@@ -29,7 +29,8 @@ Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Noti
 | Servidor | Render.com free tier — https://bot-gastos-socj.onrender.com |
 | Keep-alive | UptimeRobot ping cada 5 min |
 | Base de datos | Notion API (6 BDs) |
-| IA texto | Groq — `openai/gpt-oss-120b` con `reasoning_effort=low` (env `GROQ_MODELO_TEXTO`) |
+| IA texto | Groq — `openai/gpt-oss-120b` con `reasoning_effort=low` (env `GROQ_MODELO_TEXTO`): redacta y platica |
+| IA rápida | Groq — `openai/gpt-oss-20b` (env `GROQ_MODELO_RAPIDO`): clasifica, planea JSON, insights. Respaldo mutuo con el de texto |
 | IA visión | Groq — `qwen/qwen3.8-27b` con `reasoning_effort=none` (env `GROQ_MODELO_VISION`) |
 | IA voz | Groq — `whisper-large-v3-turbo` (env `GROQ_MODELO_AUDIO`) |
 | Categorización | Google Maps Places API |
@@ -38,7 +39,7 @@ Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Noti
 | Scheduler | APScheduler==3.10.4 (`AsyncIOScheduler`) |
 | Repositorio | github.com/jordissan/Bot-gastos (branch: main) |
 
-Groq free tier: ~1,000 req/día. **Si falta `GROQ_API_KEY` o falla, el bot cae al parser clásico sin romperse.**
+Groq free tier: ~1,000 llamadas y ~200k tokens/día **por modelo**. `groq_completar(prompt, max_tokens, nivel)` prueba los modelos en orden (`nivel="rapido"` → 20b, 120b · `"texto"` → 120b, 20b); un 429 pausa ese modelo (`_groq_pausa`, `retry-after`, máx. 1 h). **Si falta `GROQ_API_KEY` o fallan los dos, el bot cae al parser clásico sin romperse.** Regla de la casa: todo dentro de lo gratis, sin tarjeta registrada.
 
 ---
 
@@ -58,6 +59,7 @@ GROQ_API_KEY            (.env local, en .gitignore)
 GROQ_MODELO_TEXTO       (opcional — default openai/gpt-oss-120b; volver a 20b si se siente lento)
 GROQ_MODELO_VISION      (opcional — default qwen/qwen3.8-27b; en Render ya está fijada a ese valor)
 GROQ_MODELO_AUDIO       (opcional — default whisper-large-v3-turbo)
+GROQ_MODELO_RAPIDO      (opcional — default openai/gpt-oss-20b; clasificación y planes)
 GROQ_REASONING_EFFORT   (opcional — default "low", para gpt-oss)
 GROQ_VISION_EFFORT      (opcional — default "none", para qwen)
 RESEND_API_KEY
@@ -133,8 +135,8 @@ Detalles:
 ### 2. El cerebro — cómo entiende cada mensaje
 
 `_procesar_conversacion` decide qué hacer:
-1. Si **no** es formato estricto y hay Groq, `clasificar_mensaje_groq` clasifica en: `gasto / multi_gasto / consulta / edición / meta / ingreso / alias / otro`.
-2. Según intención: consulta → `responder_consulta_groq`; edición → `aplicar_edicion_contextual`; meta → `guardar_meta`; ingreso → `guardar_meta(..., "INGRESO", ...)` + muestra posición financiera.
+1. Si **no** es formato estricto (o el bot acaba de hacer una pregunta: `hay_aclaracion_pendiente`, 10 min) y hay Groq, `clasificar_mensaje_groq` clasifica en: `gasto / multi_gasto / consulta / edicion / editar_gasto / aclarar / meta / ingreso / alias / comando / otro`. Ve los últimos `HIST_TURNOS`=6 turnos y el día de la semana.
+2. Según intención: consulta → `responder_consulta_groq`; edicion (último gasto) y editar_gasto (cualquiera) → `_proponer_edicion` (✅/❌); aclarar → pregunta corta y marca la aclaración; meta → `guardar_meta`; ingreso → `guardar_meta(..., "INGRESO", ...)` + posición financiera; otro → `charlar_groq` (charla corta, nunca da cifras).
 3. Sin Groq → parser clásico `parsear_mensaje`.
 
 `_parece_gasto_estricto`: devuelve `True` (salta Groq) solo si ≤ 9 tokens y alguno de los últimos 3 es número.
@@ -221,6 +223,7 @@ MSIs con formato `"Concepto X/Total"` (ej. `"MacBook Pro 4/18"`).
 - **`/corregir`**: muestra últimos 5 gastos combinados (ambos usuarios). Eliges número → panel inline con 6 campos editables (monto, fecha, tarjeta, categoría, presupuesto, concepto). Todos los cambios en un solo PATCH.
 - **Edición contextual**: justo después de registrar, "cámbialo a 400" / "ponlo en restaurantes" edita el `last_gasto` en RAM.
 - `/corregir` y edición contextual comparten la misma ruta interna de PATCH (`base + campos`), para evitar divergencias.
+- **Editar cualquier gasto platicando** (v28.9.0): «cambia la compra del Oxxo del jueves a 200», «el Costco del 15 era con BBVA12», «quiero corregir el súper de ayer». Intención `editar_gasto` = `{buscar: {comercio, fecha, monto, tarjeta}, cambios: {...}}` (`_payload_editar_gasto`). `buscar_gastos_para_editar` consulta Notion por fecha (día exacto → ±2 días; sin fecha, 45 días) y `_filtrar_candidatos` filtra sin acentos y con tolerancia a erratas. 1 resultado → propuesta ✅/❌; varios → botones «¿Cuál es?» (`edsel_`, `_edicion_candidatos`, 30 min); 0 → pide otra pista. Sin cambios → muestra el gasto y pregunta qué cambiar; ese gasto queda en contexto (`guardar_contexto`) para «ponle 200». Escribe por la misma ruta de staging/PATCH que la edición del último gasto.
 - **`/eliminar`**: archiva el último gasto (pide confirmación).
 - **Sugerir categoría** (v28.8.0): después de registrar, «es un libro infantil, ¿en qué categoría lo pongo?» → el bot propone subcategoría + presupuesto **del catálogo existente** (`SC`/`PR`) con una línea de por qué, y botones ✅ Usar esta · 🔄 Otra · ✖️ Dejarla (también por texto: «sí», «otra, algo de Ezra», «déjala así»). Solo al aceptar se edita, por `aplicar_edicion_contextual` (y se guarda en Aprendizaje). Detector determinístico `pide_sugerencia_categoria` + intención `sugerir_categoria` de Groq como respaldo; `sugerir_categoria_groq` valida contra el catálogo y no repite las descartadas. Estado en `_sugerencias_cat` (RAM, 30 min). Si no hay gasto en RAM (reinicio), relee el último de Notion con `_base_desde_notion`.
 
@@ -329,6 +332,9 @@ Total                   $2,131
 | `_gastos_recientes(n, categoria, meses, subcategoria_id)` | Lista de gastos con filtro de subcategoría |
 | `_agg_ciclo(mes)` | Agrega gastos de un ciclo; devuelve `por_tarjeta` |
 | `aplicar_edicion_contextual(...)` | **Única ruta de escritura** para editar gastos |
+| `groq_completar(prompt, max_tokens, nivel)` | Escalones de modelo con pausa por 429 |
+| `iniciar_edicion_buscada` / `_proponer_edicion` | Editar cualquier gasto en lenguaje natural (busca → ✅/❌) |
+| `charlar_groq(texto, historial)` | Respuesta de charla cuando no es gasto/consulta/edición |
 | `guardar_meta(uid, presupuesto, limite, ciclo)` | Upsert en Metas Bot (`presupuesto="INGRESO"` para ingreso estimado) |
 | `cargar_meta(uid, presupuesto, ciclo)` | Lee límite o ingreso específico |
 | `mem_cargar(uid)` / `mem_guardar(uid)` | Memoria persistente Notion |

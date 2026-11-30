@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-11-30 — v28.9.0: bot más conversacional, siempre gratis
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-avibcy` → PR a main |
+| Tests | ✅ 100/100 |
+| Render | Sin cambios de env: `GROQ_MODELO_RAPIDO` es opcional (default `openai/gpt-oss-20b`) |
+
+- Editar cualquier gasto platicando: «cambia la compra del Oxxo del jueves a 200», «quiero corregir el súper de ayer» → busca en Notion, propone con ✅/❌; si hay varios, botones para elegir.
+- El bot pregunta cuando le falta un dato («cargué gasolina» → «¿De cuánto fue?») y combina la respuesta.
+- Charla natural en vez de «No entendí»; registros y ediciones quedan en la memoria de conversación.
+- Escalones de Groq: 20b clasifica, 120b redacta; un 429 pausa ese modelo y usa el otro; si caen los dos, parser clásico.
+- [ ] Tras el deploy: casos 1i y 1j de `docs/TESTING.md` y `/diagnostico` con los dos renglones en 🟢.
+- [ ] Vigilar unos días que el 20b clasifique bien. Si falla, `GROQ_MODELO_RAPIDO=openai/gpt-oss-120b` en Render, sin re-deploy.
+
+---
+
 ## 2026-11-29 — v28.8.0: sugerir categoría de un gasto
 
 | Item | Estado |

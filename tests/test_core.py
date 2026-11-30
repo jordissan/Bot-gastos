@@ -308,7 +308,8 @@ class TestModelosGroq:
 
     def test_modelos_vienen_de_config_no_hardcodeados(self):
         import inspect
-        for fn, const in ((bot.groq_completar, "GROQ_MODELO_TEXTO"),
+        for fn, const in ((bot._modelos_para, "GROQ_MODELO_TEXTO"),
+                          (bot._modelos_para, "GROQ_MODELO_RAPIDO"),
                           (bot.groq_vision,    "GROQ_MODELO_VISION"),
                           (bot.groq_transcribir, "GROQ_MODELO_AUDIO")):
             src = inspect.getsource(fn)
@@ -590,3 +591,123 @@ class TestSugerenciaCategoria:
         monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
             '{"subcategoria": "Cursos", "presupuesto": "nada", "razon": "x"}')
         assert bot.sugerir_categoria_groq(base, "x")["presupuesto"] == "Educación"
+
+
+# ── v28.9.0: escalones de modelo y conversación ───────────────────────────────
+class _Err429(Exception):
+    status_code = 429
+    class response:
+        headers = {"retry-after": "30"}
+
+
+class TestEscalonesGroq:
+    def _setup(self, monkeypatch, comportamiento):
+        llamadas = []
+        def fake_chat(modelo, mensajes, max_tokens, effort):
+            llamadas.append(modelo)
+            r = comportamiento.get(modelo, "ok")
+            if isinstance(r, Exception):
+                raise r
+            return r
+        monkeypatch.setattr(bot, "get_groq", lambda: object())
+        monkeypatch.setattr(bot, "_groq_chat", fake_chat)
+        monkeypatch.setattr(bot, "_groq_pausa", {})
+        return llamadas
+
+    def test_orden_por_nivel(self):
+        assert bot._modelos_para("rapido")[0] == bot.GROQ_MODELO_RAPIDO
+        assert bot._modelos_para("texto")[0] == bot.GROQ_MODELO_TEXTO
+
+    def test_sin_duplicados_si_son_el_mismo(self, monkeypatch):
+        monkeypatch.setattr(bot, "GROQ_MODELO_RAPIDO", bot.GROQ_MODELO_TEXTO)
+        assert bot._modelos_para("rapido") == [bot.GROQ_MODELO_TEXTO]
+
+    def test_429_pasa_al_otro_y_pausa(self, monkeypatch):
+        llamadas = self._setup(monkeypatch, {bot.GROQ_MODELO_TEXTO: _Err429("429 rate_limit")})
+        assert bot.groq_completar("hola") == "ok"
+        assert llamadas == [bot.GROQ_MODELO_TEXTO, bot.GROQ_MODELO_RAPIDO]
+        assert bot.groq_modelo_en_pausa(bot.GROQ_MODELO_TEXTO)
+        llamadas.clear()
+        bot.groq_completar("otra vez")
+        assert llamadas == [bot.GROQ_MODELO_RAPIDO]      # el pausado ni se intenta
+
+    def test_respuesta_vacia_prueba_el_otro(self, monkeypatch):
+        llamadas = self._setup(monkeypatch, {bot.GROQ_MODELO_RAPIDO: None})
+        assert bot.groq_completar("x", nivel="rapido") == "ok"
+        assert llamadas == [bot.GROQ_MODELO_RAPIDO, bot.GROQ_MODELO_TEXTO]
+
+    def test_si_fallan_todos_devuelve_none(self, monkeypatch):
+        self._setup(monkeypatch, {bot.GROQ_MODELO_TEXTO: RuntimeError("404 model"),
+                                  bot.GROQ_MODELO_RAPIDO: _Err429("429")})
+        assert bot.groq_completar("x") is None
+
+    def test_retry_after_acotado(self):
+        assert bot._segundos_retry(_Err429()) == 30
+        assert bot._segundos_retry(RuntimeError("sin headers")) == bot.GROQ_PAUSA_DEFAULT
+
+
+class TestEditarGastoNL:
+    G = [
+        {"notion_id": "a", "concepto": "Oxxo", "monto": 45, "fecha": "2026-11-26", "tarjeta": "HEYB25"},
+        {"notion_id": "b", "concepto": "OXXO Bugambilias", "monto": 120, "fecha": "2026-11-28", "tarjeta": "BBVA12"},
+        {"notion_id": "c", "concepto": "Costco*", "monto": 2300, "fecha": "2026-11-15", "tarjeta": "BBVA12"},
+        {"notion_id": "d", "concepto": "Gasolina Pemex", "monto": 500, "fecha": "2026-11-27", "tarjeta": "EFVO"},
+    ]
+
+    def test_payload_limpia_nulos_y_tarjeta(self):
+        p = bot._payload_editar_gasto({"buscar": {"comercio": "Oxxo", "fecha": "2026-11-26", "monto": "null",
+                                                  "tarjeta": "xx"},
+                                       "cambios": {"monto": 200, "tarjeta": "bbva12", "concepto": None}})
+        assert p == {"buscar": {"comercio": "Oxxo", "fecha": "2026-11-26"},
+                     "cambios": {"monto": 200, "tarjeta": "BBVA12"}}
+
+    def test_filtra_por_comercio_sin_mayusculas(self):
+        ids = [g["notion_id"] for g in bot._filtrar_candidatos(self.G, {"comercio": "oxxo"})]
+        assert ids == ["b", "a"]     # el más reciente primero
+
+    def test_filtra_por_monto_y_tarjeta(self):
+        assert [g["notion_id"] for g in bot._filtrar_candidatos(self.G, {"comercio": "oxxo", "monto": 45})] == ["a"]
+        assert [g["notion_id"] for g in bot._filtrar_candidatos(self.G, {"tarjeta": "EFVO"})] == ["d"]
+
+    def test_tolera_asterisco_acentos_y_erratas(self):
+        assert [g["notion_id"] for g in bot._filtrar_candidatos(self.G, {"comercio": "costco"})] == ["c"]
+        assert [g["notion_id"] for g in bot._filtrar_candidatos(self.G, {"comercio": "gasolína"})] == ["d"]
+        assert [g["notion_id"] for g in bot._filtrar_candidatos(self.G, {"comercio": "cosco"})] == ["c"]
+
+    def test_sin_coincidencias(self):
+        assert bot._filtrar_candidatos(self.G, {"comercio": "starbucks"}) == []
+
+    def test_buscar_reintenta_con_dias_alrededor(self, monkeypatch):
+        rangos = []
+        def fake_query(db, filtro):
+            rangos.append(filtro["and"][0]["date"]["on_or_after"])
+            if len(rangos) == 1:
+                return []
+            return [{"id": "x-1", "properties": {
+                "Concepto": {"title": [{"text": {"content": "Oxxo"}}]},
+                "Monto": {"number": 45}, "Fecha": {"date": {"start": "2026-11-27"}},
+                "Pago": {"select": {"name": "HEYB25"}}}}]
+        monkeypatch.setattr(bot, "query_notion_db", fake_query)
+        r = bot.buscar_gastos_para_editar({"comercio": "oxxo", "fecha": "2026-11-26"})
+        assert rangos == ["2026-11-26", "2026-11-24"]
+        assert r[0]["notion_id"] == "x1" and r[0]["mes"] == "ENE27"
+
+
+class TestAclaracion:
+    def test_pendiente_expira(self, monkeypatch):
+        monkeypatch.setattr(bot, "_aclaracion_pendiente", {})
+        bot._marcar_aclaracion(1, "¿De cuánto fue?")
+        assert bot.hay_aclaracion_pendiente(1)
+        bot._aclaracion_pendiente[1] -= bot.ACLARACION_TTL + 1
+        assert not bot.hay_aclaracion_pendiente(1)
+        assert not bot.hay_aclaracion_pendiente(2)
+
+    def test_clasificador_devuelve_aclarar_y_editar(self, monkeypatch):
+        monkeypatch.setattr(bot, "GROQ_API_KEY", "x")
+        monkeypatch.setattr(bot, "groq_completar",
+                            lambda *a, **k: '{"tipo":"aclarar","pregunta":"¿De cuánto fue?"}')
+        assert bot.clasificar_mensaje_groq("cargué gasolina") == ("aclarar", "¿De cuánto fue?")
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
+            '{"tipo":"editar_gasto","buscar":{"comercio":"Oxxo","fecha":"2026-11-26"},"cambios":{"monto":200}}')
+        tipo, p = bot.clasificar_mensaje_groq("cambia el oxxo del jueves a 200")
+        assert tipo == "editar_gasto" and p["cambios"] == {"monto": 200}
