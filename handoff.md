@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-11-30 — v28.13.1: reporte semanal en 3 bloques
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-hegxhp` → PR a main |
+| Tests | 126 passed |
+| Deploy | Auto Deploy de Render al hacer merge |
+
+**Qué cambió:** el reporte de Telegram (`/reporte`, semanal y mensual) sale en 3 bloques del mismo ancho: Resumen (total, semana/ciclo anterior, diferencia), Categoría y Tarjeta, con 1–2 frases debajo. Se quitan las tablas sueltas que el LLM repetía debajo («Tarjeta  Monto…»).
+
+**Verificar:** caso «Reporte en 3 bloques» de `docs/TESTING.md`.
+
+---
+
 ## 2026-11-30 — v28.13.0: todas las respuestas con números en bloque alineado
 
 | Item | Estado |

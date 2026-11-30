@@ -10,6 +10,14 @@
 
 ---
 
+## 2026-11-30 — Reporte semanal en 3 bloques (v28.13.1)
+
+- El LLM, aunque el prompt prohíba repetir el desglose, a veces escribe tablas sin «|» (renglones «HEYB25   $3,060»). `_limpiar_tablas_md` ahora las quita: solo si hay 2+ renglones seguidos de etiqueta corta (≤3 palabras) + monto, para no borrar frases como «En total $4,210».
+- El bloque mostraba solo «vs anterior ▲$4,144» y la frase decía «$66 la semana pasada»: cifras correctas pero no se veía la relación. Ahora el bloque muestra el total anterior y la diferencia.
+- Jordi propuso 3 bloques; se eligió así (Resumen · Categoría · Tarjeta, mismo ancho) en vez de un bloque largo.
+
+---
+
 ## 2026-11-30 — Un solo estilo para todo lo que lleva números (v28.13.0)
 
 - Jordi pidió revisar las demás respuestas que salían como texto o bullets y dejarlas igual de armoniosas que el bloque de gastos.

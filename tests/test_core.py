@@ -885,3 +885,26 @@ def test_tabla_kv_vacia():
 def test_texto_con_resumen_es_str():
     d = bot._TextoConResumen("datos", [("A", "$1")], titulo="T", encabezado="X")
     assert d == "datos" and d.filas == [("A", "$1")] and d.titulo == "T"
+
+
+# ── v28.13.1: reporte en 3 bloques y sin tablas sueltas del LLM ─────────────
+def test_limpiar_tablas_sueltas_sin_pipes():
+    txt = ("Tarjeta   Monto\nHEYB25    $3,060\nEFVO      $895\nBBVA12    $255\n\n"
+           "Categoría   Monto\nDespensa    $1,795\nOtros       $606\n\n"
+           "Esta semana gastamos $4,210 en 21 compras. 😊")
+    assert bot._limpiar_tablas_md(txt) == "Esta semana gastamos $4,210 en 21 compras. 😊"
+
+def test_limpiar_tablas_respeta_frase_con_monto():
+    txt = "Gastaron en total $4,210.\nLa despensa lidera con $1,795."
+    assert bot._limpiar_tablas_md(txt) == txt
+    assert bot._limpiar_tablas_md("En total $4,210") == "En total $4,210"
+
+def test_bloques_reporte_coherentes():
+    d = {"tipo": "semanal", "total": 4210, "total_prev": 66, "conteo": 21}
+    h = bot._bloques_reporte(d, [("Despensa", 1795), ("Otros", 606)],
+                             [("HEYB25", 3060), ("?", 5), ("EFVO", 895)])
+    assert h.count("<pre>") == 3
+    assert "Semana anterior" in h and "$66" in h and "▲$4,144" in h
+    assert "Por tarjeta" not in h and "?" not in h.split("Tarjeta")[1]
+    for bloque in h.split("<pre>")[1:]:
+        assert all(len(l) <= bot.TABLA_ANCHO for l in bloque.split("</pre>")[0].splitlines())

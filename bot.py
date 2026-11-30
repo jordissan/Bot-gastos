@@ -5757,13 +5757,30 @@ def _tabla_por_categoria(items, total=None, n_total=None, totales_cat=None, anch
     return "\n".join(filas)
 
 _RE_FILA_MD = re.compile(r"^\s*\|.*\|\s*$")
+# Renglón de «tabla» suelta sin «|»: etiqueta corta (≤3 palabras) + un monto y nada más.
+_RE_FILA_KV = re.compile(r"^\s*[-•*]?\s*([^\s$][^$]{0,28}?)\s*[:·\t]?\s+[▲▼]?\$\s?[\d,]+(\.\d+)?\s*$")
+_RE_ENCABEZADO_KV = re.compile(r"^\s*[\wÁÉÍÓÚáéíóúñ]+(\s+[\wÁÉÍÓÚáéíóúñ]+)?\s+(monto|total|importe|gasto)\s*$", re.I)
+
+def _es_fila_kv(linea: str) -> bool:
+    m = _RE_FILA_KV.match(linea)
+    return bool(m) and len(m.group(1).split()) <= 3
 
 def _limpiar_tablas_md(texto: str) -> str:
-    """Quita tablas Markdown («| a | b |») y negritas que el LLM cuele en su comentario:
-    Telegram no las pinta y se ven como basura debajo del bloque."""
+    """Quita tablas Markdown («| a | b |»), tablas sueltas alineadas con espacios
+    («HEYB25   $3,060» en 2+ renglones seguidos, con o sin encabezado «Tarjeta  Monto»)
+    y negritas que el LLM cuele en su comentario: el desglose ya va en el bloque."""
     if not texto:
         return texto
     lineas = [l for l in texto.splitlines() if not _RE_FILA_MD.match(l)]
+    kv = [_es_fila_kv(l) for l in lineas]
+    quitar = set()
+    for i in range(len(lineas)):
+        if kv[i] and ((i > 0 and kv[i - 1]) or (i + 1 < len(lineas) and kv[i + 1])):
+            quitar.add(i)
+    for i in list(quitar):
+        if i > 0 and (i - 1) not in quitar and _RE_ENCABEZADO_KV.match(lineas[i - 1]):
+            quitar.add(i - 1)
+    lineas = [l for i, l in enumerate(lineas) if i not in quitar]
     limpio = re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).replace("**", "").strip()
     return limpio or texto.replace("**", "").strip()
 
@@ -5775,7 +5792,7 @@ def _tabla_html(items, **kw) -> str:
 def _din(v) -> str:
     return f"${v:,.0f}"
 
-def _tabla_kv(filas, total=None, encabezado="", ancho=TABLA_ANCHO) -> str:
+def _tabla_kv(filas, total=None, encabezado="", ancho=TABLA_ANCHO, min_lab=0, min_val=0) -> str:
     """Bloque monoespaciado de dos columnas (etiqueta · valor), mismo estilo que _tabla_gastos.
     filas = [(etiqueta, valor)]; (etiqueta, None) es un subtítulo, None un renglón vacío y
     "─" una raya.
@@ -5785,9 +5802,9 @@ def _tabla_kv(filas, total=None, encabezado="", ancho=TABLA_ANCHO) -> str:
     if not datos:
         return ""
     vals = [str(v) for _, v in datos] + ([str(total[1])] if total else [])
-    w_val = max(len(v) for v in vals)
+    w_val = max([len(v) for v in vals] + [min_val])
     etiquetas = [str(e) for e, _ in datos] + ([str(total[0])] if total else [])
-    w_lab = max(min(max(len(e) for e in etiquetas), ancho - w_val - 1), 6)
+    w_lab = max(min(max([len(e) for e in etiquetas] + [min_lab]), ancho - w_val - 1), 6)
     ancho_real = w_lab + 1 + w_val
     out = [_trunc(encabezado, max(ancho_real - 6, 6))] if encabezado else []
     for f in filas:
@@ -5957,6 +5974,24 @@ def _datos_reporte(tipo: str = "semanal") -> dict:
             "total": total, "conteo": n, "por_categoria": cats, "por_tarjeta": tarjetas_sem,
             "total_prev": total_prev}
 
+def _bloques_reporte(d: dict, cats: list, tarjetas_ord: list) -> str:
+    """Tres bloques cortos (HTML): resumen con la comparativa, categorías y tarjetas.
+    La comparativa muestra el total anterior y la diferencia, para que cuadre con la frase."""
+    diff = d["total"] - d["total_prev"]
+    flecha = "▲" if diff > 0 else ("▼" if diff < 0 else "=")
+    ant = "Ciclo anterior" if d.get("tipo") == "mensual" else "Semana anterior"
+    grupos = [
+        ([(f"Total · {d['conteo']} gastos", _din(d["total"])), (ant, _din(d["total_prev"])),
+          ("Diferencia", f"{flecha}{_din(abs(diff))}")], "Resumen"),
+        ([(k, _din(v)) for k, v in cats[:8]], "Categoría"),
+        ([(k, _din(v)) for k, v in tarjetas_ord if k != "?"], "Tarjeta")]
+    # Mismo ancho en los tres bloques para que se vean como una sola pieza.
+    todas = [f for filas, _ in grupos for f in filas]
+    w_lab = max(len(e) for e, _ in todas)
+    w_val = max(len(v) for _, v in todas)
+    bloques = [_tabla_kv(filas, encabezado=enc, min_lab=w_lab, min_val=w_val) for filas, enc in grupos]
+    return "".join(f"<pre>{html.escape(b)}</pre>" for b in bloques if b)
+
 async def enviar_reporte(tipo: str = "semanal", solo_a: int = None):
     """Reporte SIMPLE a Telegram (a ambos o a uno). Lenguaje natural con fallback."""
     app = get_app()
@@ -5982,21 +6017,13 @@ Datos reales (NO inventes nada que no esté aquí):
 - Periodo anterior: ${d['total_prev']:,.0f} (diferencia ${diff:+,.0f}){tarj_block}
 - Por categoría (mayor a menor): {resumen_cats}
 
-El desglose por categoría y por tarjeta YA va en una tabla aparte, encima de tu texto.
-Escribe solo 2 frases: un saludo con la comparativa vs la semana anterior, y 1 observación
+El total, la comparativa, las categorías y las tarjetas YA van en tablas aparte, encima de tu texto.
+Escribe solo 2 frases de prosa (nada de renglones «etiqueta  $monto»): un saludo con la comparativa vs la semana anterior, y 1 observación
 concreta basada en los datos (no genérica). 1 emoji al final.
 PROHIBIDO: listas, bullets, tablas («| a | b |»), negritas y repetir el desglose.
 Usa $ con separador de miles. No menciones datos que no aparezcan arriba."""
             texto = _limpiar_tablas_md(await asyncio.to_thread(groq_completar, prompt, 450))
-        flecha = "▲" if diff > 0 else ("▼" if diff < 0 else "=")
-        filas = [(k, _din(v)) for k, v in cats[:8]]
-        filas += ["─", (f"Total · {d['conteo']} gastos", _din(d["total"])),
-                  ("vs anterior", f"{flecha}{_din(abs(diff))}")]
-        tarjetas = [(k, _din(v)) for k, v in tarjetas_ord if k != "?"]
-        if tarjetas:
-            filas += [None, ("Por tarjeta", None)] + tarjetas
-        tabla = _tabla_kv(filas, encabezado="Categoría")
-        texto = (f"<b>📊 {html.escape(d['titulo'])}</b>\n<pre>{html.escape(tabla)}</pre>"
+        texto = (f"<b>📊 {html.escape(d['titulo'])}</b>\n" + _bloques_reporte(d, cats, tarjetas_ord)
                  + (f"\n{html.escape(texto.strip())}" if texto else ""))
 
     destinos = [solo_a] if solo_a else list(USUARIOS_AUTORIZADOS)
