@@ -1390,6 +1390,8 @@ def clasificar_mensaje_groq(texto: str, ultimo: dict = None, historial: list = N
 {{"tipo": "edicion", "monto": número o null, "concepto": texto o null, "tarjeta": "{'/'.join(TARJETAS_VALIDAS)} o null", "fecha": "YYYY-MM-DD o null", "presupuesto": "un presupuesto exacto de la lista o null", "subcategoria": "una subcategoría exacta de la lista o null"}}
   (incluye SOLO los campos que el usuario pide cambiar; el resto null)
   Si el usuario dice "pagué en efectivo" / "no usé tarjeta" / "fue en efectivo" → tarjeta: "EFVO".
+- Si el usuario describe el último gasto y PIDE una RECOMENDACIÓN de categoría ("es un libro infantil, ¿en qué categoría lo pongo?", "¿dónde me recomiendas ponerlo?"), sin decir él cuál:
+{{"tipo": "sugerir_categoria"}}
   Último gasto: {ultimo.get('concepto')} ${ultimo.get('monto')} — {ultimo.get('subcategoria')}/{ultimo.get('presupuesto')}
   Presupuestos válidos: {', '.join(PR.keys())}
   Subcategorías válidas: {', '.join(SC.keys())}
@@ -1545,6 +1547,8 @@ IMPORTANTE: usa "multi_gasto" SOLO si hay 2+ gastos claramente distintos. Si es 
                 "meses":              [m.upper() for m in (data.get("meses") or [])],
             }
             return ("accion", payload_accion)
+        if tipo == "sugerir_categoria" and ultimo:
+            return ("sugerir_categoria", None)
         if tipo == "edicion" and ultimo:
             campos = {k: data.get(k) for k in
                       ("monto", "concepto", "tarjeta", "fecha", "presupuesto", "subcategoria")
@@ -3531,6 +3535,215 @@ async def callback_edicion(update, context):
         parse_mode="Markdown"
     )
 
+# ── SUGERIR CATEGORÍA ("es un libro infantil, ¿en qué categoría lo pongo?") ───
+# Después de registrar un gasto, el usuario describe qué fue y pide una recomendación.
+# El bot propone una subcategoría + presupuesto de los que ya existen en Notion, con una
+# línea de por qué. Solo al aceptar se edita el gasto (misma ruta de PATCH que la edición
+# contextual). «Otra» pide una alternativa sin repetir las descartadas.
+_sugerencias_cat: dict = {}     # uid → {"base", "pedido", "descartadas", "actual", "ts"}
+SUGERENCIA_TTL = 30 * 60        # segundos que vive una sugerencia sin respuesta
+
+_RE_SUG_TEMA = re.compile(r"\b(sub)?categorias?\b|\bclasific\w*|\bpresupuesto\b")
+_RE_SUG_PIDE = re.compile(
+    r"\b(recomiend\w*|sugier\w*|sugeri\w*|sugerencia|propon\w*|pongo|ponerlo|ponerla|ponerle"
+    r"|ponemos|lo pongo|meto|meterlo|meterla|clasifico|clasificarlo|clasificarla|iria|va|queda"
+    r"|deberia|corresponde|encaja)\b")
+_RE_SUG_CONSULTA = re.compile(r"\b(gaste|gastamos|gastado|cuanto|cuantos|llevo|llevamos|mas caro)\b")
+
+def pide_sugerencia_categoria(texto: str) -> bool:
+    """¿El usuario pide que el bot le recomiende categoría para el gasto recién registrado?
+    "es un libro infantil, ¿en qué categoría me recomiendas ponerlo?" → True.
+    "¿cuánto gasté en la categoría Despensa?" → False (eso es una consulta)."""
+    t = re.sub(r"[¿?¡!.,;:]+", " ", normalizar(texto or ""))
+    if _RE_SUG_CONSULTA.search(t):
+        return False
+    return bool(_RE_SUG_TEMA.search(t) and _RE_SUG_PIDE.search(t))
+
+_RE_SUG_SI    = re.compile(r"^(si|sip|va|vale|dale|ok|okay|okey|acepto|aceptar|aceptala|esa|esa mero|me gusta"
+                           r"|me late|perfecto|de acuerdo|esta bien|sale|hazlo|ponla|ponlo|cambiala|cambialo"
+                           r"|usa esa|usala|si ponla|si ponlo|si esa|si va|si dale|si me gusta)$")
+_RE_SUG_OTRA  = re.compile(r"^(otra|dame otra|otra opcion|otra cosa|no me gusta|no me convence|mejor otra"
+                           r"|no otra|no dame otra|alguna otra|hay otra|que otra)\b")
+_RE_SUG_NO    = re.compile(r"^(no|nel|dejala|dejalo|dejala asi|dejalo asi|asi dejala|asi dejalo|asi esta bien"
+                           r"|no gracias|olvidalo|cancela|cancelar|ninguna)$")
+
+def respuesta_sugerencia(texto: str):
+    """Respuesta a una sugerencia pendiente: ("si"|"otra"|"no", pista) o None si no aplica.
+    "otra, algo de Ezra" → ("otra", "algo de Ezra")."""
+    t = re.sub(r"[¿?¡!.,;:]+", " ", normalizar(texto or ""))
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t:
+        return None
+    if _RE_SUG_SI.match(t):
+        return ("si", "")
+    m = _RE_SUG_OTRA.match(t)
+    if m:
+        return ("otra", t[m.end():].strip())
+    if _RE_SUG_NO.match(t):
+        return ("no", "")
+    return None
+
+def _pares_categoria() -> str:
+    """Catálogo para el prompt: subcategoría → presupuesto por defecto."""
+    return "\n".join(f"- {s} → {SUBCAT_PRESUPUESTO.get(s, '?')}" for s in SC)
+
+def _presupuestos_sugeribles():
+    # "Deudas" es alias de "Deuda" (misma página): no lo ofrecemos dos veces.
+    return [p for p in PR if p != "Deudas"]
+
+def sugerir_categoria_groq(gasto: dict, pedido: str, descartadas: list = None):
+    """Propone {"subcategoria", "presupuesto", "razon"} del catálogo existente, o None si falla.
+    Nunca inventa categorías: valida contra SC/PR y descarta las ya rechazadas."""
+    if not GROQ_API_KEY:
+        return None
+    descartadas = descartadas or []
+    productos = ", ".join(p.get("nombre", "") for p in (gasto.get("productos") or [])[:10])
+    bloque_desc = ""
+    if descartadas:
+        bloque_desc = ("El usuario YA RECHAZÓ estas opciones; no las repitas:\n"
+                       + "\n".join(f"- {d['subcategoria']} / {d['presupuesto']}" for d in descartadas) + "\n")
+    prompt = f"""Eres el asistente de finanzas del hogar de Jordi y Nane (Zapopan, México). Tienen un hijo pequeño, Ezra.
+Recomienda en qué subcategoría y presupuesto registrar un gasto.
+
+Gasto: "{gasto.get('concepto', '')}" · ${float(gasto.get('monto') or 0):,.2f}
+Ahora está en: {gasto.get('subcategoria') or '—'} / {gasto.get('presupuesto') or '—'}
+{f'Artículos del ticket: {productos}' if productos else ''}
+Lo que dice el usuario: "{pedido}"
+
+Subcategorías válidas (→ su presupuesto por defecto):
+{_pares_categoria()}
+Presupuestos válidos: {', '.join(_presupuestos_sugeribles())}
+
+Reglas de la casa:
+- Subcategoría = QUÉ se compró (Gasolina, Libros). Presupuesto = a qué BOLSA va (Automovil, Educación).
+- Todo lo que es para Ezra va al presupuesto Ezra (la subcategoría dice qué fue: Libros, Ropa, Doctor…).
+- La limpieza de la casa va en Servicios. Renta no es deuda.
+- Usa SOLO nombres exactos de las listas. Puedes combinar una subcategoría con otro presupuesto si las reglas lo piden.
+{bloque_desc}
+Responde SOLO con JSON, sin texto extra:
+{{"subcategoria": "nombre exacto", "presupuesto": "nombre exacto", "razon": "una frase corta en español de por qué"}}"""
+    data = _extraer_json(groq_completar(prompt, max_tokens=700))
+    if not data:
+        return None
+    sub = _nombre_catalogo(data.get("subcategoria"), SC)
+    pre = _nombre_catalogo(data.get("presupuesto"), PR) or SUBCAT_PRESUPUESTO.get(sub or "")
+    if pre == "Deudas":
+        pre = "Deuda"
+    if not sub or pre not in PR:
+        return None
+    if any(d["subcategoria"] == sub and d["presupuesto"] == pre for d in descartadas):
+        return None
+    razon = re.sub(r"\s+", " ", str(data.get("razon") or "")).strip()[:200]
+    return {"subcategoria": sub, "presupuesto": pre, "razon": razon}
+
+def _nombre_catalogo(nombre, catalogo: dict):
+    """Nombre del LLM → clave exacta del catálogo (tolera acentos y mayúsculas)."""
+    if not nombre:
+        return None
+    n = normalizar(str(nombre))
+    for k in catalogo:
+        if normalizar(k) == n:
+            return k
+    return None
+
+def msg_sugerencia(base: dict, sug: dict) -> str:
+    """Texto HTML de la sugerencia."""
+    e = html.escape
+    msg = (f"💡 Para <b>{e(str(base.get('concepto', '')))}</b> (${float(base.get('monto') or 0):,.2f}) te sugiero:\n\n"
+           f"🏷️ {e(sug['subcategoria'])}\n"
+           f"🗂️ {e(sug['presupuesto'])}")
+    if sug.get("razon"):
+        msg += f"\n\n<i>{e(sug['razon'])}</i>"
+    msg += f"\n\nAhora está en {e(base.get('subcategoria') or '—')} / {e(base.get('presupuesto') or '—')}."
+    return msg
+
+_KB_SUGERENCIA = InlineKeyboardMarkup([[
+    InlineKeyboardButton("✅ Usar esta",  callback_data="sugcat_ok"),
+    InlineKeyboardButton("🔄 Otra",       callback_data="sugcat_otra"),
+    InlineKeyboardButton("✖️ Dejarla",     callback_data="sugcat_no"),
+]])
+
+async def _base_para_sugerencia(uid: int):
+    """Último gasto del usuario: RAM completo, o releído de Notion tras un reinicio."""
+    base = obtener_contexto(uid)
+    if base and base.get("notion_id"):
+        return base
+    nid = (mem_get_gasto(uid) or {}).get("notion_id")
+    if not nid:
+        return None
+    base = await asyncio.to_thread(_base_desde_notion, nid)
+    if base and not base.get("mes") and base.get("fecha") and base.get("tarjeta") in TARJETAS_VALIDAS:
+        try:
+            base["mes"] = calcular_mes(datetime.date.fromisoformat(base["fecha"][:10]), base["tarjeta"])
+        except (ValueError, TypeError):
+            pass
+    return base
+
+async def iniciar_sugerencia_categoria(update, context, uid: int, pedido: str):
+    base = await _base_para_sugerencia(uid)
+    if not base:
+        await _responder(update, context,
+            "🤔 No tengo un gasto reciente tuyo para clasificar. Registra el gasto primero o usa /corregir.")
+        return
+    _sugerencias_cat[uid] = {"base": base, "pedido": pedido, "descartadas": [], "actual": None, "ts": time.time()}
+    await _mostrar_sugerencia(update, context, uid)
+
+async def _mostrar_sugerencia(update, context, uid: int):
+    st = _sugerencias_cat.get(uid)
+    if not st:
+        return
+    sug = await asyncio.to_thread(sugerir_categoria_groq, st["base"], st["pedido"], st["descartadas"])
+    if not sug:
+        _sugerencias_cat.pop(uid, None)
+        txt = ("🤷 Ya no se me ocurre otra que encaje. Dime tú cuál y la cambio (ej. «ponlo en Libros»)."
+               if st["descartadas"] else
+               "🤔 No pude pensar una sugerencia ahorita. Dime la categoría y la cambio (ej. «ponlo en Libros»).")
+        await _responder(update, context, txt)
+        return
+    st["actual"], st["ts"] = sug, time.time()
+    agregar_historial(uid, "assistant",
+        f"Sugerí {sug['subcategoria']} / {sug['presupuesto']} para {st['base'].get('concepto')}.")
+    await _responder(update, context, msg_sugerencia(st["base"], sug),
+                     reply_markup=_KB_SUGERENCIA, parse_mode="HTML")
+
+async def resolver_sugerencia(update, context, uid: int, accion: str, pista: str = "") -> bool:
+    """Aplica la respuesta a la sugerencia pendiente. False si no había ninguna vigente."""
+    st = _sugerencias_cat.get(uid)
+    if not st or not st.get("actual") or time.time() - st.get("ts", 0) > SUGERENCIA_TTL:
+        _sugerencias_cat.pop(uid, None)
+        return False
+    if accion == "si":
+        _sugerencias_cat.pop(uid, None)
+        sug = st["actual"]
+        await aplicar_edicion_contextual(update, context,
+            {"subcategoria": sug["subcategoria"], "presupuesto": sug["presupuesto"]}, st["base"])
+        return True
+    if accion == "otra":
+        st["descartadas"].append(st["actual"])
+        st["actual"] = None
+        if pista:
+            st["pedido"] = f"{st['pedido']} · Además dice: {pista}"
+        await _mostrar_sugerencia(update, context, uid)
+        return True
+    _sugerencias_cat.pop(uid, None)
+    await _responder(update, context, "👌 La dejo como está.")
+    return True
+
+async def callback_sugerencia(update, context):
+    """Botones de la sugerencia de categoría: sugcat_ok / sugcat_otra / sugcat_no."""
+    query = update.callback_query
+    await query.answer()
+    uid = query.from_user.id
+    if uid not in USUARIOS_AUTORIZADOS:
+        return
+    try:
+        await query.edit_message_reply_markup(reply_markup=None)
+    except Exception:
+        pass
+    accion = {"sugcat_ok": "si", "sugcat_otra": "otra"}.get(query.data, "no")
+    if not await resolver_sugerencia(update, context, uid, accion):
+        await query.message.reply_text("⌛ Esa sugerencia ya caducó. Vuelve a preguntarme.")
+
 async def callback_sandbox_edicion(update, context):
     """Confirmación de edición dentro del sandbox (/prueba). No toca Notion ni notifica."""
     query = update.callback_query
@@ -3937,6 +4150,17 @@ async def _procesar_conversacion(update, context, texto, uid):
     if await _manejar_referencia(texto, uid, update, context):
         return ConversationHandler.END
 
+    # 0.6) Sugerencia de categoría pendiente: «sí» / «otra» / «déjala así»
+    if uid in _sugerencias_cat:
+        resp = respuesta_sugerencia(texto)
+        if resp and await resolver_sugerencia(update, context, uid, *resp):
+            return ConversationHandler.END
+
+    # 0.65) «es un libro infantil, ¿en qué categoría lo pongo?» → sugerir para el último gasto
+    if pide_sugerencia_categoria(texto) and not _RE_MONTO_NL.search(texto):
+        await iniciar_sugerencia_categoria(update, context, uid, texto)
+        return ConversationHandler.END
+
     # 0.7) Comandos en lenguaje natural ("corre una prueba" = /prueba), sin gastar Groq
     cmd_nl = detectar_comando_nl(texto)
     if cmd_nl:
@@ -3978,6 +4202,9 @@ async def _procesar_conversacion(update, context, texto, uid):
             return ConversationHandler.END
         if tipo == "multi_gasto" and payload:
             await _registrar_multiples(update, context, payload, uid)
+            return ConversationHandler.END
+        if tipo == "sugerir_categoria":
+            await iniciar_sugerencia_categoria(update, context, uid, texto)
             return ConversationHandler.END
         if tipo == "comando" and payload:
             return await ejecutar_comando_nl(update, context, payload["comando"], payload["args"])
@@ -5559,6 +5786,7 @@ def main():
     global _conv_prueba, _conv_corregir
     _conv_prueba, _conv_corregir = conv_prueba, conv_corregir
     app.add_handler(CallbackQueryHandler(callback_edicion,         pattern="^edicion_"))
+    app.add_handler(CallbackQueryHandler(callback_sugerencia,      pattern="^sugcat_"))
     app.add_handler(CallbackQueryHandler(callback_sandbox_edicion, pattern="^sandbox_"))
     app.add_handler(CallbackQueryHandler(callback_propuesta,       pattern="^propuesta_"))
     app.add_handler(CallbackQueryHandler(callback_accion,          pattern="^accion_"))

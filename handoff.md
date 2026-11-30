@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-11-29 — v28.8.0: sugerir categoría de un gasto
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-eema5q` → PR a main |
+| Tests | ✅ 86/86 |
+
+- Tras registrar un gasto: «es un libro infantil, ¿en qué categoría me recomiendas ponerlo?» → el bot sugiere subcategoría + presupuesto del catálogo, con una línea de por qué. Botones ✅ Usar esta · 🔄 Otra · ✖️ Dejarla (o por texto/voz). Solo al aceptar edita Notion.
+- Caso real: Combel* $290 HEYB25 ENE27 (29-nov), guardado como Abarrotes/Despensa; es un libro infantil para Ezra.
+- [ ] Tras el deploy: correr el caso 1h de `docs/TESTING.md`.
+
+---
+
 ## 2026-11-28 — v28.7.1: el icono «</>» ya no tapa el primer monto
 
 | Item | Estado |

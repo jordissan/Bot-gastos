@@ -546,3 +546,47 @@ class TestTablaGastos:
 
     def test_vacia(self):
         assert bot._tabla_gastos([]) == "" and bot._tabla_html([]) == ""
+
+
+# ── Sugerir categoría (v28.8.0) ───────────────────────────────────────────────
+
+class TestSugerenciaCategoria:
+    def test_detecta_pedido(self):
+        for t in ["Es un libro infantil, ¿en qué categoría me recomiendas ponerlo?",
+                  "¿en qué categoría va?",
+                  "fue un regalo para Ezra, sugiéreme una categoría",
+                  "¿cómo lo clasifico?"]:
+            assert bot.pide_sugerencia_categoria(t), t
+
+    def test_no_confunde_consultas(self):
+        for t in ["¿cuánto gasté en la categoría Despensa?",
+                  "¿qué categoría llevamos más alta?",
+                  "Starbucks 150",
+                  "ponlo en restaurantes"]:
+            assert not bot.pide_sugerencia_categoria(t), t
+
+    def test_respuestas(self):
+        assert bot.respuesta_sugerencia("Sí, ponla") == ("si", "")
+        assert bot.respuesta_sugerencia("va") == ("si", "")
+        assert bot.respuesta_sugerencia("dame otra") == ("otra", "")
+        assert bot.respuesta_sugerencia("otra, algo de Ezra") == ("otra", "algo de ezra")
+        assert bot.respuesta_sugerencia("déjala así") == ("no", "")
+        assert bot.respuesta_sugerencia("gasolina 500") is None
+
+    def test_valida_catalogo(self, monkeypatch):
+        base = {"concepto": "Combel*", "monto": 290, "subcategoria": "Abarrotes", "presupuesto": "Despensa"}
+        monkeypatch.setattr(bot, "GROQ_API_KEY", "x")
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
+            '{"subcategoria": "libros", "presupuesto": "ezra", "razon": "Es un libro para Ezra."}')
+        assert bot.sugerir_categoria_groq(base, "libro infantil") == {
+            "subcategoria": "Libros", "presupuesto": "Ezra", "razon": "Es un libro para Ezra."}
+        # Ya rechazada → no se repite
+        assert bot.sugerir_categoria_groq(base, "x", [{"subcategoria": "Libros", "presupuesto": "Ezra"}]) is None
+        # Categoría inventada → None
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
+            '{"subcategoria": "Juguetería", "presupuesto": "Ezra", "razon": "x"}')
+        assert bot.sugerir_categoria_groq(base, "x") is None
+        # Sin presupuesto válido → el de la subcategoría
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
+            '{"subcategoria": "Cursos", "presupuesto": "nada", "razon": "x"}')
+        assert bot.sugerir_categoria_groq(base, "x")["presupuesto"] == "Educación"
