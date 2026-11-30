@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-11-30 — v28.13.3: bloques del reporte separados
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-hegxhp` → PR a main |
+| Tests | 131 passed |
+
+**Qué cambió:** tras el deploy de v28.13.2, Telegram fundió los 3 bloques en uno (los `<pre>` iban pegados). Ahora van separados por un renglón vacío. También se quitan los renglones «Total esta semana: $…» que el LLM repetía abajo.
+
+**Verificar:** `/reporte` → 3 cajas separadas, títulos en su propio renglón, solo 1–2 frases abajo.
+
+---
+
 ## 2026-11-30 — v28.13.2: corregir el ticket antes de confirmarlo
 
 | Item | Estado |
