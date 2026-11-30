@@ -711,3 +711,21 @@ class TestAclaracion:
             '{"tipo":"editar_gasto","buscar":{"comercio":"Oxxo","fecha":"2026-11-26"},"cambios":{"monto":200}}')
         tipo, p = bot.clasificar_mensaje_groq("cambia el oxxo del jueves a 200")
         assert tipo == "editar_gasto" and p["cambios"] == {"monto": 200}
+
+
+class TestResponderAMensaje:
+    def test_texto_citado(self):
+        class R: text = "🧾 28/NOV/26 · 1 gasto\nFecha  Concepto\n28/NOV Limpieza Gloria $400"; caption = None
+        class M: reply_to_message = R()
+        class U: message = M()
+        assert bot._texto_citado(U()) == "🧾 28/NOV/26 · 1 gasto Fecha Concepto 28/NOV Limpieza Gloria $400"
+        class M2: reply_to_message = None
+        class U2: message = M2()
+        assert bot._texto_citado(U2()) == ""
+
+    def test_clasificador_ver_gasto(self, monkeypatch):
+        monkeypatch.setattr(bot, "GROQ_API_KEY", "x")
+        monkeypatch.setattr(bot, "groq_completar", lambda *a, **k:
+            '{"tipo":"ver_gasto","buscar":{"comercio":"Gloria","fecha":null,"monto":null}}')
+        tipo, p = bot.clasificar_mensaje_groq("¿cuál es el método de pago de Gloria?")
+        assert tipo == "ver_gasto" and p == {"buscar": {"comercio": "Gloria"}, "cambios": {}, "ver": True}
