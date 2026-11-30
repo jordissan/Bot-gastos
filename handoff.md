@@ -5,6 +5,7 @@
 
 ---
 
+<<<<<<< HEAD
 ## 2026-11-30 — v28.12.0: lista de consulta agrupada por categoría
 
 | Item | Estado |
@@ -19,6 +20,8 @@
 
 ---
 
+=======
+>>>>>>> origin/claude/project-thread-avibcy
 ## 2026-11-30 — v28.11.0: varias peticiones en un mensaje
 
 | Item | Estado |
