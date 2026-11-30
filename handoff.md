@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-11-30 — v28.11.0: varias peticiones en un mensaje
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-avibcy` → PR a main (v28.10.0 #16 ya en main) |
+| Tests | ✅ 117/117 + simulación: «cambia el Oxxo a 200 y borra el Temu» (dos propuestas, confirmadas en orden inverso) y «gasté 200 en el Oxxo y dime cuánto llevamos» |
+
+- Intención `varios`: hasta 3 peticiones por mensaje, en orden, cada una por el flujo completo.
+- Token por propuesta en los botones (edición y borrado) para que no se pisen.
+- Fix: «cambia el Oxxo a 200» ya no se registra como gasto nuevo.
+- [ ] Tras el deploy: caso 1l de `docs/TESTING.md`.
+
+---
+
 ## 2026-11-30 — v28.10.0: conversación de siguiente nivel
 
 | Item | Estado |

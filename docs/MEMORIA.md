@@ -10,6 +10,15 @@
 
 ---
 
+## 2026-11-30 — Varias peticiones en un mensaje (v28.11.0)
+
+**Pedido de Jordi:** que atienda dos peticiones en un mismo mensaje, si es sostenible con la infraestructura gratis.
+**Decisión:** el clasificador (que ya se llama en cada mensaje) puede devolver `varios` con las partes; cada parte pasa por el flujo normal, en orden. No hay llamada extra para los mensajes normales; uno con 2 peticiones gasta 2 clasificaciones más con el modelo rápido (~1–2 s más). Máximo 3 partes.
+**Lo que hubo que arreglar para que fuera seguro:** las propuestas con botones se guardaban una por usuario, así que la segunda pisaba a la primera. Ahora cada una lleva su token. De paso apareció un bug viejo: «cambia el Oxxo a 200» se registraba como gasto nuevo por el atajo del formato estricto.
+**Límite aceptado:** si dos partes abren el menú de categoría a la vez, gana la segunda. Es muy raro (varios gastos nuevos van por `multi_gasto`).
+
+---
+
 ## 2026-11-30 — Conversación de siguiente nivel (v28.10.0)
 
 **Pedido de Jordi:** «análisis profundo… desde los sesgos que yo tengo… que de verdad esté en un siguiente nivel la forma en que Nane y yo interactuamos».

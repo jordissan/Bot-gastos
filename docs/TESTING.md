@@ -64,6 +64,12 @@ En logs de Render confirmar:
 **Input:** `"¿cuál es el método de pago de Gloria?"` → «🧾 Detalle del gasto» de Limpieza Gloria ($400, EFVO). Antes salía la tabla de todo ENE27 con «Sin gastos que coincidan».
 **Input:** deslizar para responder a una tabla de 1 gasto y escribir `"dame los detalles de este gasto"` → «🧾 Detalle del gasto» de ese gasto. Luego `"ponlo en BBVA12"` → propuesta sobre ese mismo gasto.
 
+### 1l. Varias peticiones en un mensaje (v28.11.0)
+- «gasté 200 en el Oxxo y dime cuánto llevamos este mes» → registra el Oxxo y LUEGO responde la consulta (ya incluye los 200).
+- «cambia el Oxxo del jueves a 200 y borra el Temu» → dos propuestas, cada una con sus botones. Confirmar primero la de abajo y luego la de arriba: cada botón aplica SU cambio.
+- «registra 150 de Starbucks y ponle BBVA12» → registra y propone el cambio de tarjeta sobre ese gasto.
+- Solo «cambia el Oxxo a 200» (sin nada más) → propuesta de edición, NUNCA un gasto nuevo llamado «Cambia El Oxxo A».
+
 ### 1k. Platicar sobre gastos existentes (v28.10.0)
 - **Responder a una ficha:** deslizar sobre «🔔 Nuevo gasto de Jordi» (Nane) y escribir «ese fue con BBVA12» → propuesta sobre ESE gasto. ✅ → actualizado.
 - **Deshacer:** luego «no, regrésalo como estaba» → propuesta que lo regresa (tarjeta original). ✅ → queda como antes.

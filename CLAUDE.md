@@ -15,7 +15,7 @@
 
 Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Notion como fuente de verdad. Entiende lenguaje natural (texto y voz), lee tickets por foto, responde preguntas sobre finanzas y manda reportes automáticos. Corre 24/7 en Render.com con Docker.
 
-**Versión actual:** 28.10.0
+**Versión actual:** 28.11.0
 **Esquema:** `MAJOR` = nuevo dominio/capacidad estructural · `MINOR` = feature individual · `PATCH` = fix o ajuste
 
 ---
@@ -139,7 +139,9 @@ Detalles:
 2. Según intención: consulta → `responder_consulta_groq`; edicion (último gasto) y editar_gasto (cualquiera) → `_proponer_edicion` (✅/❌); aclarar → pregunta corta y marca la aclaración; meta → `guardar_meta`; ingreso → `guardar_meta(..., "INGRESO", ...)` + posición financiera; otro → `charlar_groq` (charla corta, nunca da cifras).
 3. Sin Groq → parser clásico `parsear_mensaje`.
 
-`_parece_gasto_estricto`: devuelve `True` (salta Groq) solo si ≤ 9 tokens y alguno de los últimos 3 es número.
+**Varias peticiones en un mensaje** (v28.11.0): si el clasificador devuelve `{"tipo": "varios", "partes": [...]}` (máx. `VARIOS_MAX`=3; no para varios gastos nuevos, que es `multi_gasto`), `_procesar_conversacion` procesa cada parte en orden con el flujo completo (`_parte=True`, sin recursión). Devuelve el primer estado de ConversationHandler que quede esperando (menú de categoría, monto alto). Cada propuesta con botones lleva su token en el `callback_data` (`edicion_confirm:<tok>`, `elim_si:<tok>`; `_propuestas`, 6 h), así dos propuestas del mismo mensaje se confirman por separado. Costo: solo los mensajes con varias peticiones gastan llamadas extra (1 clasificación por parte, modelo rápido). Límite conocido: si dos partes abren el menú de categoría a la vez, la segunda pisa a la primera.
+
+`_parece_gasto_estricto`: devuelve `True` (salta Groq) solo si ≤ 9 tokens, alguno de los últimos 3 es número, no hay «?», no empieza con un verbo de edición/consulta (`_VERBOS_NO_GASTO`), no trae «fue/era/cambia/ponle…» (`_VERBOS_EN_MEDIO`) y el número no va precedido de «a/en». Antes «cambia el Oxxo a 200» se registraba como gasto «Cambia El Oxxo A».
 
 **Memoria conversacional persistente:**
 - **RAM** (`_memoria_ram`): `turns` (últimos `MEM_TURNOS`=10, 300 caracteres c/u), `last_results`, `last_query`, `last_gasto`. Se guardan los turnos de consultas, registros, ediciones, aclaraciones y charla.
