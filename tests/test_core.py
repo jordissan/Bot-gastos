@@ -864,3 +864,24 @@ def test_limpiar_tablas_md():
     txt = "Despensa pesa más.\n\n| Cat | Monto |\n|---|---|\n| Despensa | $834 |\n**ojo**"
     assert bot._limpiar_tablas_md(txt) == "Despensa pesa más.\n\nojo"
     assert bot._limpiar_tablas_md("Todo bien.") == "Todo bien."
+
+
+# ── v28.13.0: agregados en bloque etiqueta · valor ─────────────────────────
+def test_tabla_kv_alinea_y_cabe():
+    t = bot._tabla_kv([("Despensa", "$12,300  51%"), ("Ezra", "$2,300  10%"), None,
+                       ("Por tarjeta", None), ("BBVA05", "$900")],
+                      total=("Diferencia", "-$9,000"), encabezado="Categoría")
+    lineas = t.split("\n")
+    assert lineas[0] == "Categoría"
+    assert "" in lineas and "Por tarjeta" in lineas
+    assert lineas[-1].startswith("Diferencia") and lineas[-1].endswith("-$9,000")
+    datos = [l for l in lineas if l.endswith("%")]
+    assert len({len(l) for l in datos}) == 1          # columnas alineadas
+    assert all(len(l) <= bot.TABLA_ANCHO for l in lineas)
+
+def test_tabla_kv_vacia():
+    assert bot._tabla_kv([]) == ""
+
+def test_texto_con_resumen_es_str():
+    d = bot._TextoConResumen("datos", [("A", "$1")], titulo="T", encabezado="X")
+    assert d == "datos" and d.filas == [("A", "$1")] and d.titulo == "T"

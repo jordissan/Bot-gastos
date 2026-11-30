@@ -483,17 +483,12 @@ async def cmd_resumen(update, context):
 
     # Construir tabla monoespaciada con padding
     # Los emojis estrechos reciben un espacio extra para compensar su ancho de 1 celda
-    max_nom = max(len(n) for n, _ in ordenados)
-    tabla = []
-    for nombre, monto in ordenados:
-        pct   = round((monto / total_general) * 100) if total_general else 0
-        tabla.append(fila_tabla(nombre, monto, max_nom, f"  {pct}%".rjust(5)))
-
-    msg = (
-        f"📊 *Resumen {mes}*\n\n"
-        f"```\n\n{chr(10).join(tabla)}\n```\n\n"
-        f"💰 *Total*   ${total_general:,.0f}"
-    )
+    # Mismo bloque que las consultas: etiqueta · monto · %, total adentro, sin emojis
+    # (en el iPhone los emojis no miden lo mismo y descuadran las columnas).
+    tabla = _tabla_kv([(n, f"{_din(m)} {(m / total_general * 100 if total_general else 0):>3.0f}%")
+                       for n, m in ordenados],
+                      total=("Total", _din(total_general) + "     "), encabezado="Categoría")
+    msg = f"📊 *Resumen {mes}*\n```\n{tabla}\n```"
 
     # Metas del ciclo (Feature 3)
     uid_resumen = update.effective_user.id
@@ -2120,7 +2115,10 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
             return "Sin datos de gasto por año."
         top = max(pa.items(), key=lambda x: x[1])
         detalle = ", ".join(f"{a}=${v:,.0f}" for a, v in sorted(pa.items()))
-        return f"Gasto total por año: {detalle}. El año con MÁS gasto fue {top[0]} (${top[1]:,.0f})."
+        return _TextoConResumen(f"Gasto total por año: {detalle}. El año con MÁS gasto fue {top[0]} (${top[1]:,.0f}).",
+                    [(a, _din(v)) for a, v in sorted(pa.items())],
+                    titulo="📅 Gasto por año", encabezado="Año",
+                    total=("Total", _din(sum(pa.values()))))
     if modo in ("primero", "ultimo", "mayor"):
         if modo == "primero":
             g, etq = _gasto_extremo("Fecha", "ascending"), "más antiguo registrado"
@@ -2131,14 +2129,20 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         if not g:
             return "No encontré ese gasto."
         cat = f", categoría {g['presupuesto']}" if g.get("presupuesto") else ""
-        return f"El gasto {etq}: '{g['concepto']}' por ${g['monto']:,.2f} el {g['fecha']}{cat}."
+        return _TextoConLista(f"El gasto {etq}: '{g['concepto']}' por ${g['monto']:,.2f} el {g['fecha']}{cat}.",
+                              [(g["concepto"], g["monto"], g["fecha"])],
+                              titulo=f"🧾 Gasto {etq}" + (f" · {g['presupuesto']}" if g.get("presupuesto") else ""))
     if modo == "ranking_categorias":
         res = ejecutar_consulta_finanzas({"meses": meses_plan or _meses_recientes(3), "subcategoria": subcategoria})
         if res["conteo"] == 0:
             return "Sin gastos en los últimos 3 meses."
         cats = sorted(res["por_categoria"].items(), key=lambda x: x[1], reverse=True)
         detalle = ", ".join(f"{k}=${v:,.0f}" for k, v in cats[:8])
-        return f"En qué se va el dinero (últimos 3 meses, {', '.join(res['meses'])}): {detalle}. Total ${res['total']:,.0f}."
+        tot = res["total"] or 1
+        return _TextoConResumen(f"En qué se va el dinero ({', '.join(res['meses'])}): {detalle}. Total ${res['total']:,.0f}.",
+                    [(k, f"{_din(v)} {v / tot * 100:>3.0f}%") for k, v in cats[:8]],
+                    titulo="💸 En qué se va el dinero · " + ", ".join(res["meses"]),
+                    encabezado="Categoría", total=("Total", _din(res["total"]) + "     "))
     if modo == "promedio_mensual":
         # Nombres como "Ezra" llegan en subcategoria (ver NOMBRES_AMBIGUOS): si solo
         # se mirara categoria, se devolvería el promedio GLOBAL como si fuera el suyo.
@@ -2167,8 +2171,10 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         cf = sum(1 for c, m, f in items if f and _es_finde(f) is True)
         periodo = f" en {', '.join(meses_plan)}" if meses_plan else " (últimos 3 meses)"
         cat_str = f" en {categoria}" if categoria else ""
-        return (f"Gastos{cat_str}{periodo} — Entre semana (lun-vie): ${entre:,.0f} en {ce} gastos. "
-                f"Fines de semana (sáb-dom): ${finde:,.0f} en {cf} gastos.")
+        return _TextoConResumen(f"Gastos{cat_str}{periodo} — Entre semana (lun-vie): ${entre:,.0f} en {ce} gastos. "
+                    f"Fines de semana (sáb-dom): ${finde:,.0f} en {cf} gastos.",
+                    [("Lun a vie", f"{_din(entre)} · {ce}"), ("Sáb y dom", f"{_din(finde)} · {cf}")],
+                    titulo=f"📆 Entre semana vs fin{cat_str}{periodo}", encabezado="Días")
     if modo == "desviacion":
         activo = mes_activo_str()
         if categoria or subcategoria:
@@ -2187,9 +2193,12 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
             prom = sum(otros) / len(otros)
             dif = actual - prom
             signo = "MÁS" if dif >= 0 else "MENOS"
-            return (f"Mes activo ({activo}) en {filtro_str}: ${actual:,.0f}. "
-                    f"Tu promedio histórico en {filtro_str}: ${prom:,.0f}. "
-                    f"Estás gastando ${abs(dif):,.0f} {signo} que tu promedio.")
+            return _TextoConResumen(f"Mes activo ({activo}) en {filtro_str}: ${actual:,.0f}. "
+                        f"Tu promedio histórico en {filtro_str}: ${prom:,.0f}. "
+                        f"Estás gastando ${abs(dif):,.0f} {signo} que tu promedio.",
+                        [(activo, _din(actual)), ("Promedio", _din(prom))],
+                        titulo=f"📊 {filtro_str} vs tu promedio", encabezado="Ciclo",
+                        total=("Diferencia", f"{'+' if dif >= 0 else '-'}{_din(abs(dif))}"))
         tot = _totales_por_ciclo()
         actual = tot.get(activo, 0)
         otros = [v for k, v in tot.items() if k != activo and v > 0]
@@ -2198,8 +2207,11 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         prom = sum(otros) / len(otros)
         dif = actual - prom
         signo = "MÁS" if dif >= 0 else "MENOS"
-        return (f"Mes activo ({activo}): ${actual:,.0f}. Promedio de tus otros meses: ${prom:,.0f}. "
-                f"Estás gastando ${abs(dif):,.0f} {signo} que tu promedio.")
+        return _TextoConResumen(f"Mes activo ({activo}): ${actual:,.0f}. Promedio de tus otros meses: ${prom:,.0f}. "
+                    f"Estás gastando ${abs(dif):,.0f} {signo} que tu promedio.",
+                    [(activo, _din(actual)), ("Promedio", _din(prom))],
+                    titulo="📊 Ciclo activo vs tu promedio", encabezado="Ciclo",
+                    total=("Diferencia", f"{'+' if dif >= 0 else '-'}{_din(abs(dif))}"))
     if modo == "hormiga":
         items = _gastos_recientes(3, categoria=categoria, meses_especificos=meses_plan, subcategoria_id=subcategoria_id)
         chicos = [(c, m) for c, m, f in items if 0 < m < 150]
@@ -2207,9 +2219,12 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         n_meses = len(meses_plan) if meses_plan else 3
         periodo = f" en {', '.join(meses_plan)}" if meses_plan else " (últimos 3 meses)"
         cat_str = f" en {categoria}" if categoria else ""
-        return (f"Gasto hormiga{cat_str}{periodo} (gastos < $150): "
-                f"${total:,.0f} en {len(chicos)} gastos chiquitos. "
-                f"Equivale a ${total/n_meses:,.0f} al mes en gastos pequeños.")
+        return _TextoConResumen(f"Gasto hormiga{cat_str}{periodo} (gastos < $150): "
+                    f"${total:,.0f} en {len(chicos)} gastos chiquitos. "
+                    f"Equivale a ${total/n_meses:,.0f} al mes en gastos pequeños.",
+                    [("Gastos chiquitos", str(len(chicos))), ("Al mes", _din(total / n_meses))],
+                    titulo=f"🐜 Gasto hormiga{cat_str}{periodo}", encabezado="Menores a $150",
+                    total=("Total", _din(total)))
 
     # ── NUEVOS MODOS ─────────────────────────────────────────────────────────────
 
@@ -2229,8 +2244,10 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         top = sorted(por_dia.items(), key=lambda x: x[1], reverse=True)[:5]
         cat_str = f" en {categoria}" if categoria else ""
         detalle = ", ".join(f"{d}=${v:,.0f}" for d, v in top)
-        return (f"Día con más gasto{cat_str} ({', '.join(meses_t)}): {dia_max} (${por_dia[dia_max]:,.0f}). "
-                f"Top días: {detalle}.")
+        return _TextoConResumen(f"Día con más gasto{cat_str} ({', '.join(meses_t)}): {dia_max} (${por_dia[dia_max]:,.0f}). "
+                    f"Top días: {detalle}.",
+                    [(_fecha_compacta(d), _din(v)) for d, v in top],
+                    titulo=f"🔥 Días con más gasto{cat_str} · {', '.join(meses_t)}", encabezado="Día")
 
     if modo == "semana_mes":
         # Gasto agrupado por semana del mes (sem1=días 1-7, sem2=8-14, sem3=15-21, sem4=22+)
@@ -2252,8 +2269,11 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         mejor = max(semanas, key=semanas.get)
         cat_str = f" en {categoria}" if categoria else ""
         detalle = ", ".join(f"Sem{s} ({rangos[s]})=${v:,.0f}" for s, v in semanas.items() if v > 0)
-        return (f"Gasto por semana{cat_str} ({', '.join(meses_t)}): {detalle}. "
-                f"La semana con más gasto es la semana {mejor} ({rangos[mejor]}).")
+        return _TextoConResumen(f"Gasto por semana{cat_str} ({', '.join(meses_t)}): {detalle}. "
+                    f"La semana con más gasto es la semana {mejor} ({rangos[mejor]}).",
+                    [(f"Sem {k} · {rangos[k][5:]}", _din(v)) for k, v in semanas.items()],
+                    titulo=f"🗓️ Por semana del mes{cat_str} · {', '.join(meses_t)}", encabezado="Semana",
+                    total=("Total", _din(sum(semanas.values()))))
 
     if modo == "ultima_visita":
         # Última vez que se gastó en un comercio específico
@@ -2305,8 +2325,10 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         icono = "📈" if cambio > 5 else ("📉" if cambio < -5 else "➡️")
         cat_str = f" en {subcategoria or categoria}" if (subcategoria or categoria) else ""
         detalle = ", ".join(f"{mes}=${v:,.0f}" for mes, v in puntos)
-        return (f"Tendencia{cat_str}: {detalle}. "
-                f"{icono} {cambio:+.1f}% vs primeros meses del período.")
+        return _TextoConResumen(f"Tendencia{cat_str}: {detalle}. "
+                    f"{icono} {cambio:+.1f}% vs primeros meses del período.",
+                    [(mes, _din(v)) for mes, v in puntos],
+                    titulo=f"{icono} Tendencia{cat_str} · {cambio:+.0f}%", encabezado="Ciclo")
 
     if modo == "mes_mas_caro":
         # El mes con más gasto en un año (con filtro opcional de categoría)
@@ -2327,8 +2349,13 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         detalle = ", ".join(f"{m}=${v:,.0f}" for m, v in
                             sorted(res["por_mes"].items(),
                                    key=lambda x: orden.index(x[0][:3]) if x[0][:3] in orden else 99))
-        return (f"Mes con más gasto{cat_str} en {anio_str}: {mejor} (${res['por_mes'][mejor]:,.0f}). "
-                f"Desglose: {detalle}.")
+        orden_m = sorted(res["por_mes"].items(),
+                         key=lambda x: orden.index(x[0][:3]) if x[0][:3] in orden else 99)
+        return _TextoConResumen(f"Mes con más gasto{cat_str} en {anio_str}: {mejor} (${res['por_mes'][mejor]:,.0f}). "
+                    f"Desglose: {detalle}.",
+                    [(m + (" ◀" if m == mejor else ""), _din(v)) for m, v in orden_m],
+                    titulo=f"📅 {anio_str} por ciclo{cat_str}", encabezado="Ciclo",
+                    total=("Total", _din(sum(res["por_mes"].values()))))
 
     if modo == "recurrentes":
         # Gastos que aparecen en 3+ de los últimos 6 meses (gastos fijos/recurrentes)
@@ -2360,7 +2387,10 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
             return "No encontré gastos que se repitan en 3 o más de los últimos 6 meses."
         detalle = "; ".join(
             f"{c} ({n}/{n_meses_rec} meses, ~${p:,.0f}/mes)" for c, n, p in recurrentes[:10])
-        return f"Gastos recurrentes (últimos {n_meses_rec} meses): {detalle}."
+        return _TextoConResumen(f"Gastos recurrentes (últimos {n_meses_rec} meses): {detalle}.",
+                    [(c, f"{_din(p)} · {n}/{n_meses_rec}") for c, n, p in recurrentes[:10]],
+                    titulo=f"🔁 Gastos fijos · últimos {n_meses_rec} ciclos", encabezado="Concepto",
+                    total=("Al mes", _din(sum(p for _, _, p in recurrentes[:10]))))
 
     if modo == "dias_sin_gasto":
         # Cuántos días llevas sin gastar en una categoría (o en general)
@@ -2414,7 +2444,10 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
             return "Sin datos para el ranking."
         ranking = sorted(por_cat.items(), key=lambda x: x[1], reverse=True)
         detalle = ", ".join(f"{k} ({v} compras)" for k, v in ranking[:8])
-        return f"Categorías por número de compras ({', '.join(meses_t)}): {detalle}."
+        return _TextoConResumen(f"Categorías por número de compras ({', '.join(meses_t)}): {detalle}.",
+                    [(k, str(v)) for k, v in ranking[:8]],
+                    titulo="🛍️ Dónde compras más seguido · " + ", ".join(meses_t), encabezado="Categoría",
+                    total=("Total", str(sum(por_cat.values()))))
 
     if modo == "proyeccion_ahorro":
         # Si eliminaras X comercio, ¿cuánto ahorrarías al año?
@@ -2482,8 +2515,11 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
                 f"{a['concepto']}: pago {a['actual']}/{a['total']}, "
                 f"quedan {restantes} × ${a['monto']:,.0f} = ${restantes * a['monto']:,.0f} restante"
             )
-        return (f"MSIs activos ({len(activos)}): {'; '.join(partes)}. "
-                f"Compromiso mensual en MSI: ${total_mensual:,.0f}/mes.")
+        return _TextoConResumen(f"MSIs activos ({len(activos)}): {'; '.join(partes)}. "
+                    f"Compromiso mensual en MSI: ${total_mensual:,.0f}/mes.",
+                    [(a["concepto"], f"{a['actual']}/{a['total']} {_din(a['monto'])}") for a in activos],
+                    titulo=f"💳 MSIs activos · {len(activos)}", encabezado="Concepto",
+                    total=("Al mes", _din(total_mensual)))
 
     if modo == "oportunidades_ahorro":
         # Últimos 3 meses vs promedio histórico (6 meses anteriores) por categoría
@@ -2516,8 +2552,11 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
             for c, rec, hist, exc, anual in ops[:5]
         ]
         total_pot = sum(o[4] for o in ops[:5])
-        return (f"Oportunidades de ahorro (últimos 3 meses vs histórico): {'; '.join(partes)}. "
-                f"Potencial total de ahorro: ~${total_pot:,.0f}/año.")
+        return _TextoConResumen(f"Oportunidades de ahorro (últimos 3 meses vs histórico): {'; '.join(partes)}. "
+                    f"Potencial total de ahorro: ~${total_pot:,.0f}/año.",
+                    [(c, f"+{_din(exc)}") for c, rec, hist, exc, anual in ops[:5]],
+                    titulo="💡 Dónde puedes ahorrar", encabezado="Exceso al mes",
+                    total=("Al año", "~" + _din(total_pot)))
 
     if modo == "posicion_financiera":
         # Ingreso estimado vs gasto real del ciclo activo
@@ -2540,10 +2579,15 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         dias_e = max(hoy_l.day, 1)
         proj   = gastado / dias_e * 30
         ahorro_proy = ingreso - proj
-        return (f"Ciclo {ciclo}: gastado ${gastado:,.0f} de ${ingreso:,.0f} estimados ({pct:.0f}%). "
-                f"Saldo libre: ${resto:,.0f}. "
-                f"Al ritmo actual proyectas gastar ~${proj:,.0f} este mes "
-                f"→ ahorro estimado ~${ahorro_proy:,.0f}.")
+        return _TextoConResumen(f"Ciclo {ciclo}: gastado ${gastado:,.0f} de ${ingreso:,.0f} estimados ({pct:.0f}%). "
+                    f"Saldo libre: ${resto:,.0f}. "
+                    f"Al ritmo actual proyectas gastar ~${proj:,.0f} este mes "
+                    f"→ ahorro estimado ~${ahorro_proy:,.0f}.",
+                    [("Ingreso estimado", _din(ingreso)), (f"Gastado · {pct:.0f}%", _din(gastado)),
+                     ("Saldo libre", _din(resto)), None,
+                     ("Cierre proyectado", "~" + _din(proj))],
+                    titulo=f"🧭 Cómo vamos · {ciclo}", encabezado="Ciclo " + ciclo,
+                    total=("Ahorro estimado", "~" + _din(ahorro_proy)))
 
     if modo == "tendencia_ingresos":
         # Ingresos declarados vs gasto por ciclo en los últimos 6 meses
@@ -2571,7 +2615,9 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
                 partes.append(f"{mes}: gastado ${gasto:,.0f} / estimado ${ingreso:,.0f} ({pct:.0f}%, {'ahorrado' if diff >= 0 else 'excedido'} ${abs(diff):,.0f})")
             else:
                 partes.append(f"{mes}: gastado ${gasto:,.0f} (sin ingreso declarado)")
-        return f"Ingresos estimados vs gasto (últimos 6 ciclos): {'; '.join(partes)}."
+        return _TextoConResumen(f"Ingresos estimados vs gasto (últimos 6 ciclos): {'; '.join(partes)}.",
+                    [(mes, f"{_din(g)} / {_din(i) if i else '—'}") for mes, g, i in puntos],
+                    titulo="💰 Gastado vs ingreso estimado", encabezado="Ciclo")
 
     # ── NUEVOS MODOS v27 ─────────────────────────────────────────────────────
 
@@ -2633,13 +2679,15 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         dupls.sort(key=lambda x: x[1], reverse=True)
         partes = [f"'{c}' ${m:,.0f} × {len(f)} veces ({', '.join(sorted(f))})"
                   for c, m, f in dupls[:8]]
-        return f"Posibles duplicados en {', '.join(meses_t)}: {'; '.join(partes)}."
+        return _TextoConResumen(f"Posibles duplicados en {', '.join(meses_t)}: {'; '.join(partes)}.",
+                    [(c.title(), f"{_din(m)} ×{len(f)}") for c, m, f in dupls[:8]],
+                    titulo="👯 Posibles duplicados · " + ", ".join(meses_t), encabezado="Concepto")
 
     if modo == "margen_presupuesto":
         ciclo = (meses_plan or [mes_activo_str()])[0]
         res = ejecutar_consulta_finanzas({"meses": [ciclo]})
         gastos_pr = res.get("por_categoria", {})
-        partes = []
+        partes, filas_m = [], []
         for pr_name in PR.keys():
             gasto = gastos_pr.get(pr_name, 0)
             meta = None
@@ -2654,11 +2702,14 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
                 emoji = "🔴" if pct >= 100 else ("🟡" if pct >= 80 else "🟢")
                 partes.append(f"{emoji} {pr_name}: ${gasto:,.0f}/{meta:,.0f} ({pct:.0f}%"
                               f"{', excedido' if falta < 0 else f', falta ${falta:,.0f}'})")
+                filas_m.append((("! " if pct >= 100 else "") + pr_name, f"{_din(gasto)} {pct:>3.0f}%"))
             elif gasto > 0:
                 partes.append(f"⚪ {pr_name}: ${gasto:,.0f} (sin meta)")
+                filas_m.append((pr_name, f"{_din(gasto)}   — "))
         if not partes:
             return f"No hay gastos ni metas registradas en {ciclo}."
-        return f"Margen por presupuesto ({ciclo}): {'; '.join(partes)}."
+        return _TextoConResumen(f"Margen por presupuesto ({ciclo}): {'; '.join(partes)}.", filas_m,
+                    titulo=f"🎯 Presupuestos · {ciclo}", encabezado="Categoría")
 
     if modo == "proyeccion_ciclo":
         ciclo = mes_activo_str()
@@ -2682,9 +2733,14 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
             if v:
                 ingreso = v
                 break
+        filas_p = [("Gastado", _din(gastado)), ("Días del ciclo", str(dias_e))]
+        if otros:
+            filas_p.append(("Promedio", _din(prom_hist)))
         if ingreso:
             resultado += f" Con ingreso ${ingreso:,.0f}: ahorro proyectado ~${ingreso - proj:,.0f}."
-        return resultado
+            filas_p.append(("Ahorro proyectado", "~" + _din(ingreso - proj)))
+        return _TextoConResumen(resultado, filas_p, titulo=f"🔮 Proyección · {ciclo}",
+                                encabezado="Ciclo " + ciclo, total=("Cierre proyectado", "~" + _din(proj)))
 
     if modo == "fechas_futuras":
         hoy_iso = datetime.datetime.now(zoneinfo.ZoneInfo("America/Mexico_City")).strftime("%Y-%m-%d")
@@ -2733,7 +2789,10 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         total = sum(por_tarjeta.values())
         ranking = sorted(por_tarjeta.items(), key=lambda x: x[1], reverse=True)
         partes = [f"{t}: ${m:,.0f} ({conteo_t[t]} gastos, {m/total*100:.0f}%)" for t, m in ranking]
-        return f"Gasto por tarjeta ({', '.join(meses_t)}): {'; '.join(partes)}. Total: ${total:,.0f}."
+        return _TextoConResumen(f"Gasto por tarjeta ({', '.join(meses_t)}): {'; '.join(partes)}. Total: ${total:,.0f}.",
+                    [(t, f"{_din(m)} {m / total * 100:>3.0f}%") for t, m in ranking],
+                    titulo="💳 Por tarjeta · " + ", ".join(meses_t), encabezado="Tarjeta",
+                    total=("Total", _din(total) + "     "))
 
     if modo == "semana_mas_cara":
         meses_t = meses_plan or _meses_recientes(2)
@@ -2756,8 +2815,14 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         cat_str = f" en {categoria}" if categoria else ""
         domingo = (datetime.date.fromisoformat(mejor) + datetime.timedelta(days=6)).isoformat()
         detalle = "; ".join(f"sem {l}: ${v:,.0f}" for l, v in top)
-        return (f"Semana más cara{cat_str} ({', '.join(meses_t)}): {mejor} al {domingo} "
-                f"(${semanas[mejor]:,.0f}). Top semanas: {detalle}.")
+        def _sem(l):
+            d0 = datetime.date.fromisoformat(l)
+            d1 = d0 + datetime.timedelta(days=6)
+            return f"{d0.day:02d}/{MESES_ESP[d0.month]}–{d1.day:02d}/{MESES_ESP[d1.month]}"
+        return _TextoConResumen(f"Semana más cara{cat_str} ({', '.join(meses_t)}): {mejor} al {domingo} "
+                    f"(${semanas[mejor]:,.0f}). Top semanas: {detalle}.",
+                    [(_sem(l), _din(v)) for l, v in top],
+                    titulo=f"🔥 Semanas más caras{cat_str}", encabezado="Semana")
 
     if modo == "comparar_ciclos":
         meses_t = meses_plan or [mes_activo_str()]
@@ -2774,6 +2839,7 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
         icono = "📈" if dif > 0 else "📉"
         resultado = (f"Comparación{cat_str}: {m1} ${r1['total']:,.0f} vs {m2} ${r2['total']:,.0f}. "
                      f"{icono} {m1} tiene ${abs(dif):,.0f} {'más' if dif > 0 else 'menos'} ({pct:+.1f}%).")
+        filas_c = [(m1, _din(r1["total"])), (m2, _din(r2["total"]))]
         if not (categoria or subcategoria) and r1["por_categoria"] and r2["por_categoria"]:
             todas = set(r1["por_categoria"]) | set(r2["por_categoria"])
             diffs = [(cat, r1["por_categoria"].get(cat, 0), r2["por_categoria"].get(cat, 0))
@@ -2784,7 +2850,11 @@ def _datos_consulta_especial(modo: str, plan: dict = None):
                 comp = "; ".join(f"{c} {'+' if d > 0 else ''}{d:,.0f}"
                                  for c, _, _, d in diffs[:5])
                 resultado += f" Diferencias: {comp}."
-        return resultado
+                filas_c += [None, ("Lo que más cambió", None)]
+                filas_c += [(c, f"{'+' if d > 0 else '-'}{_din(abs(d))}") for c, _, _, d in diffs[:5]]
+        return _TextoConResumen(resultado, filas_c, titulo=f"{icono} {m1} vs {m2}{cat_str}",
+                                encabezado="Ciclo",
+                                total=("Diferencia", f"{'+' if dif > 0 else '-'}{_din(abs(dif))} {pct:+.0f}%"))
 
     return None
 
@@ -3209,12 +3279,14 @@ CAMPOS:
     elif getattr(datos, "lista", None):
         lista = {"titulo": datos.titulo, "items": datos.lista,
                  "total": datos.total, "n_total": datos.n_total}
+    # Agregados (categorías, meses, tarjetas…) → tabla etiqueta · valor pintada en código.
+    resumen = datos if (not lista and getattr(datos, "filas", None)) else None
 
-    if lista:
+    if lista or resumen:
         regla_formato = (
-            "- La lista de gastos (agrupada por categoría, con sus totales) y el total general YA se "
-            "muestran en un bloque aparte, justo antes de tu texto. NO la repitas, NO hagas bullets ni "
-            "enumeres conceptos o categorías uno por uno.\n"
+            "- Los datos (la lista o tabla con sus montos y totales) YA se muestran en un bloque "
+            "aparte, justo antes de tu texto. NO los repitas, NO hagas bullets ni enumeres conceptos, "
+            "categorías, meses o tarjetas uno por uno.\n"
             "- PROHIBIDO escribir tablas (nada de «| columna | columna |») y negritas.\n"
             "- Escribe UNA sola frase de comentario útil (qué pesa más, alguna observación). "
             "Máximo 160 caracteres. Sin encabezados.")
@@ -3222,8 +3294,8 @@ CAMPOS:
         regla_formato = (
             "- Si los datos son un agregado o resumen (una sola cifra, ranking de categorías, comparativa), "
             "responde en 2-3 oraciones fluidas, sin bullets.\n"
-            "- Si hay una lista de varios renglones (categorías, meses, tarjetas), usa un renglón corto por "
-            "elemento: «• Nombre: $monto». Sin fechas largas ni texto extra en el renglón.\n"
+            "- Si hay varios elementos (categorías, meses, tarjetas), menciona solo los 2 o 3 que más "
+            "importan dentro de las oraciones. Nada de bullets ni listas.\n"
             "- PROHIBIDO escribir tablas (nada de «| columna | columna |»).")
 
     # La conversación reciente solo sirve para el TONO y la continuidad («sí, y en
@@ -3249,8 +3321,12 @@ REGLA CRÍTICA: responde ÚNICAMENTE con los datos mostrados arriba. PROHIBIDO u
     if res.get("gastos_raw"):
         mem_set_results(user_id, res["gastos_raw"], plan)
 
-    if lista:
-        if lista.get("por_categoria"):
+    if lista or resumen:
+        if resumen is not None:
+            t = _tabla_kv(resumen.filas, total=resumen.total, encabezado=resumen.encabezado)
+            tabla = f"<pre>{html.escape(t)}</pre>" if t else ""
+            lista = {"titulo": resumen.titulo}
+        elif lista.get("por_categoria"):
             t = _tabla_por_categoria(lista["por_categoria"], total=lista["total"],
                                      n_total=lista["n_total"], totales_cat=lista.get("totales_cat"))
             tabla = f"<pre>{html.escape(t)}</pre>" if t else ""
@@ -5553,30 +5629,17 @@ async def cmd_estadisticas(update, context):
     categorias = sorted(set(totales_ant) | set(totales_act),
                         key=lambda c: totales_act.get(c, 0), reverse=True)
 
-    max_nom = max((len(c) for c in categorias), default=8)
-    tabla = []
-    for cat in categorias:
-        a, b = totales_ant.get(cat, 0), totales_act.get(cat, 0)
-        diff = b - a
-        emoji = PR_EMOJI.get(cat, "📦")
-        e_str = emoji + " " if emoji in EMOJI_ESTRECHO else emoji
-        arrow = "▲" if diff > 0 else ("▼" if diff < 0 else "=")
-        monto_s = f"${b:,.0f}".rjust(7)
-        diff_s  = f"{abs(diff):>6,.0f}"
-        tabla.append(f"{e_str} {cat.ljust(max_nom)}  {monto_s}  {arrow}{diff_s}")
-
-    diff_total = total_act - total_ant
-    flecha = "▲" if diff_total > 0 else "▼"
-
-    # Línea vacía al inicio del code block para que el botón </>
-    # de Telegram no tape la primera fila de datos
-    msg = (
-        f"📊 *{mes_ant} → {mes_act}*\n\n"
-        f"```\n\n{chr(10).join(tabla)}\n```\n\n"
-        f"💰 *{mes_act}*   ${total_act:,.0f}\n"
-        f"💰 *{mes_ant}*   ${total_ant:,.0f}\n\n"
-        f"{flecha} *Diferencia*   ${abs(diff_total):,.0f}"
-    )
+    def _flecha(d):
+        return "▲" if d > 0 else ("▼" if d < 0 else "=")
+    diffs = {c: totales_act.get(c, 0) - totales_ant.get(c, 0) for c in categorias}
+    w_d = max(len(f"{abs(d):,.0f}") for d in list(diffs.values()) + [total_act - total_ant])
+    def _val(monto, d):
+        return f"{_din(monto)} {_flecha(d)}{abs(d):>{w_d},.0f}"
+    filas = [(c, _val(totales_act.get(c, 0), diffs[c])) for c in categorias]
+    filas += [None, (mes_ant, _din(total_ant) + " " * (w_d + 2))]
+    tabla = _tabla_kv(filas, total=(mes_act, _val(total_act, total_act - total_ant)),
+                      encabezado=f"{mes_act}  vs {mes_ant}")
+    msg = f"📈 *{mes_ant} → {mes_act}*\n```\n{tabla}\n```"
     await update.message.reply_text(msg, parse_mode="Markdown")
 
 # ── /BUSCAR y /TOP ────────────────────────────────────────────────────────────
@@ -5708,6 +5771,46 @@ def _tabla_html(items, **kw) -> str:
     """_tabla_gastos lista para parse_mode=HTML (bloque monoespaciado)."""
     t = _tabla_gastos(items, **kw)
     return f"<pre>{html.escape(t)}</pre>" if t else ""
+
+def _din(v) -> str:
+    return f"${v:,.0f}"
+
+def _tabla_kv(filas, total=None, encabezado="", ancho=TABLA_ANCHO) -> str:
+    """Bloque monoespaciado de dos columnas (etiqueta · valor), mismo estilo que _tabla_gastos.
+    filas = [(etiqueta, valor)]; (etiqueta, None) es un subtítulo, None un renglón vacío y
+    "─" una raya.
+    encabezado: primer renglón, solo a la izquierda (a la derecha Telegram pinta «</>»).
+    total = (etiqueta, valor) va al final, bajo una raya."""
+    datos = [f for f in filas if f and f != "─" and f[1] is not None]
+    if not datos:
+        return ""
+    vals = [str(v) for _, v in datos] + ([str(total[1])] if total else [])
+    w_val = max(len(v) for v in vals)
+    etiquetas = [str(e) for e, _ in datos] + ([str(total[0])] if total else [])
+    w_lab = max(min(max(len(e) for e in etiquetas), ancho - w_val - 1), 6)
+    ancho_real = w_lab + 1 + w_val
+    out = [_trunc(encabezado, max(ancho_real - 6, 6))] if encabezado else []
+    for f in filas:
+        if not f:
+            out.append("")
+        elif f == "─":
+            out.append("─" * ancho_real)
+        elif f[1] is None:
+            out.append(_trunc(str(f[0]), ancho_real))
+        else:
+            out.append(f"{_trunc(str(f[0]), w_lab).ljust(w_lab)} {str(f[1]).rjust(w_val)}")
+    if total:
+        out.append("─" * ancho_real)
+        out.append(f"{_trunc(str(total[0]), w_lab).ljust(w_lab)} {str(total[1]).rjust(w_val)}")
+    return "\n".join(out)
+
+class _TextoConResumen(str):
+    """Texto para el LLM que además carga una tabla etiqueta · valor (categorías, meses,
+    tarjetas…) para pintarla en código como bloque alineado; el LLM solo comenta."""
+    def __new__(cls, texto, filas, titulo="", encabezado="", total=None):
+        o = super().__new__(cls, texto)
+        o.filas, o.titulo, o.encabezado, o.total = filas, titulo, encabezado, total
+        return o
 
 class _TextoConLista(str):
     """Texto para el LLM que además carga la lista de gastos individuales
@@ -5872,32 +5975,35 @@ async def enviar_reporte(tipo: str = "semanal", solo_a: int = None):
         texto = None
         if GROQ_API_KEY:
             tarj_block = f"\n- Por tarjeta: {resumen_tarj}" if resumen_tarj else ""
-            prompt = f"""Escribe el reporte semanal de gastos de Jordi y Nane en español mexicano. Tono cálido y directo. Máximo 180 palabras.
+            prompt = f"""Escribe el comentario del reporte semanal de gastos de Jordi y Nane en español mexicano. Tono cálido y directo. Máximo 45 palabras.
 
 Datos reales (NO inventes nada que no esté aquí):
 - Total {d['periodo']}: ${d['total']:,.0f} en {d['conteo']} gastos
 - Periodo anterior: ${d['total_prev']:,.0f} (diferencia ${diff:+,.0f}){tarj_block}
 - Por categoría (mayor a menor): {resumen_cats}
 
-Estructura obligatoria:
-1. Encabezado con saludo, total y comparativa vs semana anterior (1 oración).
-2. Desglose por categoría en bullet list (• Categoría: $monto) — solo las que tengan datos.
-3. Si hay desglose por tarjeta, un bullet list corto con eso también.
-4. Cierra con 1 observación financiera concreta basada en los datos (no genérica) y 1 emoji de cierre.
-
+El desglose por categoría y por tarjeta YA va en una tabla aparte, encima de tu texto.
+Escribe solo 2 frases: un saludo con la comparativa vs la semana anterior, y 1 observación
+concreta basada en los datos (no genérica). 1 emoji al final.
+PROHIBIDO: listas, bullets, tablas («| a | b |»), negritas y repetir el desglose.
 Usa $ con separador de miles. No menciones datos que no aparezcan arriba."""
-            texto = await asyncio.to_thread(groq_completar, prompt, 450)
-        if not texto:
-            flecha = "🔺" if diff > 0 else ("🔻" if diff < 0 else "➡️")
-            tarj_line = f"\n💳 Tarjetas: {resumen_tarj}" if resumen_tarj else ""
-            texto = (f"📊 *{d['titulo']}*\n\n"
-                     f"💰 Total: ${d['total']:,.0f}  ({d['conteo']} gastos)\n"
-                     f"{flecha} vs anterior: ${d['total_prev']:,.0f}\n\n{resumen_cats}{tarj_line}")
+            texto = _limpiar_tablas_md(await asyncio.to_thread(groq_completar, prompt, 450))
+        flecha = "▲" if diff > 0 else ("▼" if diff < 0 else "=")
+        filas = [(k, _din(v)) for k, v in cats[:8]]
+        filas += ["─", (f"Total · {d['conteo']} gastos", _din(d["total"])),
+                  ("vs anterior", f"{flecha}{_din(abs(diff))}")]
+        tarjetas = [(k, _din(v)) for k, v in tarjetas_ord if k != "?"]
+        if tarjetas:
+            filas += [None, ("Por tarjeta", None)] + tarjetas
+        tabla = _tabla_kv(filas, encabezado="Categoría")
+        texto = (f"<b>📊 {html.escape(d['titulo'])}</b>\n<pre>{html.escape(tabla)}</pre>"
+                 + (f"\n{html.escape(texto.strip())}" if texto else ""))
 
     destinos = [solo_a] if solo_a else list(USUARIOS_AUTORIZADOS)
     for uid in destinos:
         try:
-            await app.bot.send_message(chat_id=uid, text=texto)
+            await app.bot.send_message(chat_id=uid, text=texto,
+                                       parse_mode="HTML" if d["conteo"] else None)
         except Exception as e:
             logger.warning(f"No pude enviar reporte a {uid}: {e}")
 

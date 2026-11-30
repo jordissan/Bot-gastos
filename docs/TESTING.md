@@ -5,6 +5,17 @@
 
 ---
 
+## Respuestas con cifras en bloque (v28.13.0)
+
+| Input | Esperado |
+|-------|----------|
+| «¿en qué se me va el dinero?» | Bloque Categoría · monto · %, total adentro, 1 frase |
+| «¿cómo voy este mes?» (con ingreso declarado) | Bloque Ingreso / Gastado / Saldo / Cierre, Ahorro estimado al final |
+| «compara este mes con el anterior» | Bloque con los 2 ciclos, «Lo que más cambió» y Diferencia |
+| `/resumen`, `/estadisticas`, `/reporte` | Mismo estilo de bloque, sin emojis adentro |
+
+---
+
 ## Consultas agrupadas por categoría (v28.12.0)
 
 | Input | Esperado |

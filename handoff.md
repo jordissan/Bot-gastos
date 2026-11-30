@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-11-30 — v28.13.0: todas las respuestas con números en bloque alineado
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-avibcy` → PR a main |
+| Tests | 123 passed |
+| Deploy | Auto Deploy de Render al hacer merge |
+
+**Qué cambió:** todos los modos de consulta que devuelven varias cifras (ranking de categorías, por año, por tarjeta, tendencia, mes más caro, recurrentes, MSI, posición financiera, ingresos vs gasto, margen, proyección, comparar ciclos, semanas, días, duplicados, hormiga, desviación) ahora traen `_TextoConResumen` y se pintan con `_tabla_kv` (etiqueta · valor, ≤30 columnas), con una sola frase del LLM debajo. «El gasto más caro / más antiguo» usa la tabla de gastos. `/resumen`, `/estadisticas` y el reporte semanal/mensual de Telegram usan el mismo bloque, sin emojis dentro (descuadraban columnas) y con el total adentro. El reporte ya no pide bullets al LLM: solo 2 frases.
+
+**Verificar:** «¿en qué se me va el dinero?», «¿cómo voy este mes?», «¿qué MSIs tengo?», `/resumen`, `/estadisticas`, `/reporte`.
+
+---
+
 ## 2026-11-30 — v28.12.0: lista de consulta agrupada por categoría
 
 | Item | Estado |
