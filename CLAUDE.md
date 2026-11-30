@@ -15,7 +15,7 @@
 
 Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Notion como fuente de verdad. Entiende lenguaje natural (texto y voz), lee tickets por foto, responde preguntas sobre finanzas y manda reportes automáticos. Corre 24/7 en Render.com con Docker.
 
-**Versión actual:** 28.13.0
+**Versión actual:** 28.13.2
 **Esquema:** `MAJOR` = nuevo dominio/capacidad estructural · `MINOR` = feature individual · `PATCH` = fix o ajuste
 
 ---
@@ -219,6 +219,7 @@ MSIs con formato `"Concepto X/Total"` (ej. `"MacBook Pro 4/18"`).
 - Desglose se guarda como tabla Notion (Producto | Precio) dentro de la página del gasto.
 - Concepto lleva `*` al final si hay productos (ej. `Walmart*`).
 - Preview con botones Confirmar / Cancelar antes de guardar.
+- **Corregir el ticket antes de confirmar** (v28.13.2): mientras el preview espera, el texto o la voz caen en `conv_foto` (`handle_foto_texto` / `handle_foto_voz` → `_foto_texto`) y editan SOLO el ticket pendiente con `_editar_gasto_local`: «solo cambia la categoría a restaurantes» toca subcategoría y presupuesto, nada más. `_categoria_en_texto` lo resuelve sin Groq; con números o frases más libres decide el clasificador (`edicion`). Una consulta se contesta y el ticket sigue esperando. Tras `FOTO_PENDIENTE_SEG` (30 min) el ticket deja de atrapar mensajes. Antes el texto se iba a `conv_gasto` y editaba el último gasto guardado (otro gasto).
 - El desglose se muestra en Telegram como **cita desplegable** (`<blockquote expandable>`, HTML): colapsado ~3 líneas, se abre y cierra con un toque. Aparece en el preview, en la confirmación y en el aviso a la pareja (`msg_gasto_html` + `_desglose_html`, hasta 60 artículos).
 - Fallback a Google Vision si Groq falla.
 
@@ -309,7 +310,7 @@ cancelar     - ❌ Cancelar acción en curso
 🔗 Ver en Notion
 ```
 
-**Respuestas con varias cifras (v28.13.0):** los modos especiales devuelven `_TextoConResumen(texto, filas, titulo, encabezado, total)` y se pintan con `_tabla_kv` (etiqueta · valor, ≤ `TABLA_ANCHO`; `None` = renglón vacío, `(etq, None)` = subtítulo, `"─"` = raya). El LLM solo escribe una frase. `/resumen`, `/estadisticas` y el reporte de Telegram usan el mismo bloque, sin emojis adentro.
+**Respuestas con varias cifras (v28.13.0):** los modos especiales devuelven `_TextoConResumen(texto, filas, titulo, encabezado, total)` y se pintan con `_tabla_kv` (etiqueta · valor, ≤ `TABLA_ANCHO`; `None` = renglón vacío, `(etq, None)` = subtítulo, `"─"` = raya). El LLM solo escribe una frase. `/resumen`, `/estadisticas` y el reporte de Telegram usan el mismo bloque, sin emojis adentro. El reporte semanal/mensual de Telegram (v28.13.1, `_bloques_reporte`) va en 3 bloques del mismo ancho: Resumen (total, periodo anterior, diferencia), Categoría y Tarjeta. `_limpiar_tablas_md` también quita tablas sueltas sin «|» (2+ renglones «etiqueta  $monto» seguidos y su encabezado).
 
 **Consultas con lista (modo detalle, v28.12.0):** un solo bloque agrupado por categoría con `_tabla_por_categoria` (subtítulo «Despensa · $834», sus gastos debajo, grupos de mayor a menor, total general) y una sola frase del LLM debajo. El prompt prohíbe tablas Markdown; `_limpiar_tablas_md` quita las que se cuelen.
 

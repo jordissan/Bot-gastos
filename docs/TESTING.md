@@ -5,6 +5,17 @@
 
 ---
 
+## Corregir ticket antes de confirmar (v28.13.2)
+
+- [ ] Manda foto de un ticket y, antes de tocar Confirmar, escribe «solo cambia la categoría a restaurantes» → nuevo preview con «✏️ Cambié: categoría → Restaurantes, presupuesto → Restaurantes»; concepto, monto, fecha y tarjeta iguales. Confirmar guarda el ticket corregido.
+- [ ] Lo mismo por voz.
+- [ ] Ningún otro gasto recibe una «Propuesta de cambio».
+
+## Reporte en 3 bloques (v28.13.1)
+
+- [ ] `/reporte` → 3 bloques del mismo ancho (Resumen, Categoría, Tarjeta) y 1–2 frases debajo. Nada de «Tarjeta  Monto» ni «Categoría  Monto» repetidos como texto suelto.
+- [ ] La frase y el bloque Resumen cuadran: «Semana anterior» muestra el mismo monto que menciona la frase.
+
 ## Respuestas con cifras en bloque (v28.13.0)
 
 | Input | Esperado |

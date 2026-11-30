@@ -4,6 +4,12 @@
 
 ---
 
+## Corrección escrita a un ticket por foto edita OTRO gasto (resuelto v28.13.2)
+
+**Síntoma:** con el preview del ticket esperando Confirmar, «cambia la categoría a restaurantes» muestra «Propuesta de cambio» de un gasto anterior (otro concepto, tarjeta, fecha), o el bot dice «Listo» sin cambiar nada.
+**Causa:** `conv_foto` solo escuchaba los botones; el texto caía en `conv_gasto`, que edita el último gasto GUARDADO (el ticket aún no lo está).
+**Solución:** `FOTO_CONFIRMAR` tiene handlers de texto y voz (`_foto_texto`) que editan solo el ticket pendiente.
+
 ## Checklist rápido post-deploy
 
 Antes de investigar cualquier fallo, verificar estas 4 cosas en los logs de Render:

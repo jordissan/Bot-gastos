@@ -885,3 +885,91 @@ def test_tabla_kv_vacia():
 def test_texto_con_resumen_es_str():
     d = bot._TextoConResumen("datos", [("A", "$1")], titulo="T", encabezado="X")
     assert d == "datos" and d.filas == [("A", "$1")] and d.titulo == "T"
+
+
+# ── v28.13.1: reporte en 3 bloques y sin tablas sueltas del LLM ─────────────
+def test_limpiar_tablas_sueltas_sin_pipes():
+    txt = ("Tarjeta   Monto\nHEYB25    $3,060\nEFVO      $895\nBBVA12    $255\n\n"
+           "Categoría   Monto\nDespensa    $1,795\nOtros       $606\n\n"
+           "Esta semana gastamos $4,210 en 21 compras. 😊")
+    assert bot._limpiar_tablas_md(txt) == "Esta semana gastamos $4,210 en 21 compras. 😊"
+
+def test_limpiar_tablas_respeta_frase_con_monto():
+    txt = "Gastaron en total $4,210.\nLa despensa lidera con $1,795."
+    assert bot._limpiar_tablas_md(txt) == txt
+    assert bot._limpiar_tablas_md("En total $4,210") == "En total $4,210"
+
+def test_bloques_reporte_coherentes():
+    d = {"tipo": "semanal", "total": 4210, "total_prev": 66, "conteo": 21}
+    h = bot._bloques_reporte(d, [("Despensa", 1795), ("Otros", 606)],
+                             [("HEYB25", 3060), ("?", 5), ("EFVO", 895)])
+    assert h.count("<pre>") == 3
+    assert "Semana anterior" in h and "$66" in h and "▲$4,144" in h
+    assert "Por tarjeta" not in h and "?" not in h.split("Tarjeta")[1]
+    for bloque in h.split("<pre>")[1:]:
+        assert all(len(l) <= bot.TABLA_ANCHO for l in bloque.split("</pre>")[0].splitlines())
+
+
+# ── v28.13.1: corregir el ticket pendiente antes de confirmar ───────────────
+def test_categoria_en_texto():
+    c = bot._categoria_en_texto("Sólo cambia las categorías a restaurantes, lo demás está bien")
+    assert c == {"subcategoria": "Restaurantes", "presupuesto": "Restaurantes"}
+    assert bot._categoria_en_texto("Cambia las categorías a restaurante") == c
+    assert bot._categoria_en_texto("cambia el monto a 300") == {}
+    assert bot._categoria_en_texto("hola") == {}
+
+def _ticket():
+    return {"concepto": "Carnitas Quiroga*", "monto": 245.0, "fecha": "2026-11-30", "tarjeta": "HEYB25",
+            "mes": "ENE27", "subcategoria": "Abarrotes", "presupuesto": "Despensa", "seguro": False,
+            "productos": [{"nombre": "Guacamole", "precio": 55.0}]}
+
+def _fake_foto(texto_user_data):
+    import asyncio, time
+    from types import SimpleNamespace
+
+    class Msg:
+        def __init__(self): self.enviados = []
+        async def reply_text(self, txt, **kw):
+            self.enviados.append(txt)
+            return SimpleNamespace(chat_id=1, message_id=99)
+
+    class Bot:
+        async def edit_message_reply_markup(self, **kw): pass
+
+    uid = next(iter(bot.USUARIOS_AUTORIZADOS))
+    msg = Msg()
+    update = SimpleNamespace(effective_user=SimpleNamespace(id=uid), message=msg)
+    context = SimpleNamespace(user_data={"gasto_foto": _ticket(), "foto_msg": (1, 5), "foto_ts": time.time()},
+                              bot=Bot())
+    return update, context, msg
+
+def test_foto_texto_solo_cambia_categoria_del_ticket():
+    import asyncio
+    update, context, msg = _fake_foto(None)
+    llamadas = []
+    viejo = bot._procesar_conversacion
+    bot._procesar_conversacion = lambda *a, **k: llamadas.append(a)   # no debe tocar otro gasto
+    try:
+        r = asyncio.run(bot._foto_texto(update, context, "Sólo cambia las categorías a restaurantes"))
+    finally:
+        bot._procesar_conversacion = viejo
+    g = context.user_data["gasto_foto"]
+    assert r == bot.FOTO_CONFIRMAR and not llamadas
+    assert (g["subcategoria"], g["presupuesto"]) == ("Restaurantes", "Restaurantes")
+    t = _ticket()
+    assert all(g[k] == t[k] for k in ("concepto", "monto", "fecha", "tarjeta", "mes", "productos"))
+    assert "Cambié" in msg.enviados[-1]
+
+def test_foto_texto_ticket_viejo_sigue_flujo_normal():
+    import asyncio
+    update, context, msg = _fake_foto(None)
+    context.user_data["foto_ts"] = 0
+    llamadas = []
+    async def fake(*a, **k): llamadas.append(a)
+    viejo = bot._procesar_conversacion
+    bot._procesar_conversacion = fake
+    try:
+        asyncio.run(bot._foto_texto(update, context, "gasté 200 en el oxxo"))
+    finally:
+        bot._procesar_conversacion = viejo
+    assert llamadas and "gasto_foto" not in context.user_data
