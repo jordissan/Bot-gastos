@@ -973,3 +973,15 @@ def test_foto_texto_ticket_viejo_sigue_flujo_normal():
     finally:
         bot._procesar_conversacion = viejo
     assert llamadas and "gasto_foto" not in context.user_data
+
+
+# ── v28.13.3: bloques del reporte separados y sin datos sueltos del LLM ─────
+def test_bloques_reporte_separados():
+    d = {"tipo": "semanal", "total": 4455, "total_prev": 66, "conteo": 22}
+    h = bot._bloques_reporte(d, [("Despensa", 1540)], [("HEYB25", 3305)])
+    assert "</pre><pre>" not in h and h.count("</pre>\n\n<pre>") == 2
+
+def test_limpiar_datos_sueltos():
+    txt = ("Total esta semana: $4,455 22 gastos\nPeriodo anterior: $66 Diferencia: $+4,389\n\n"
+           "¡Esta semana gastamos $4,389 más que la anterior! HEYB25 concentra el 74 % del total. 😊")
+    assert bot._limpiar_tablas_md(txt) == "¡Esta semana gastamos $4,389 más que la anterior! HEYB25 concentra el 74 % del total. 😊"

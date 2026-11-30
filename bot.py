@@ -5863,6 +5863,9 @@ _RE_FILA_MD = re.compile(r"^\s*\|.*\|\s*$")
 _RE_FILA_KV = re.compile(r"^\s*[-•*]?\s*([^\s$][^$]{0,28}?)\s*[:·\t]?\s+[▲▼]?\$\s?[\d,]+(\.\d+)?\s*$")
 _RE_ENCABEZADO_KV = re.compile(r"^\s*[\wÁÉÍÓÚáéíóúñ]+(\s+[\wÁÉÍÓÚáéíóúñ]+)?\s+(monto|total|importe|gasto)\s*$", re.I)
 
+# «Total esta semana: $4,455 22 gastos»: etiqueta corta + «:» + monto al inicio del renglón.
+_RE_DATO_SUELTO = re.compile(r"^\s*[-•*]?\s*[^\s$.!?:][^$.!?:]{0,30}:\s*[▲▼+\-]?\$")
+
 def _es_fila_kv(linea: str) -> bool:
     m = _RE_FILA_KV.match(linea)
     return bool(m) and len(m.group(1).split()) <= 3
@@ -5882,7 +5885,7 @@ def _limpiar_tablas_md(texto: str) -> str:
     for i in list(quitar):
         if i > 0 and (i - 1) not in quitar and _RE_ENCABEZADO_KV.match(lineas[i - 1]):
             quitar.add(i - 1)
-    lineas = [l for i, l in enumerate(lineas) if i not in quitar]
+    lineas = [l for i, l in enumerate(lineas) if i not in quitar and not _RE_DATO_SUELTO.match(l)]
     limpio = re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).replace("**", "").strip()
     return limpio or texto.replace("**", "").strip()
 
@@ -6092,7 +6095,8 @@ def _bloques_reporte(d: dict, cats: list, tarjetas_ord: list) -> str:
     w_lab = max(len(e) for e, _ in todas)
     w_val = max(len(v) for _, v in todas)
     bloques = [_tabla_kv(filas, encabezado=enc, min_lab=w_lab, min_val=w_val) for filas, enc in grupos]
-    return "".join(f"<pre>{html.escape(b)}</pre>" for b in bloques if b)
+    # Un renglón vacío ENTRE bloques: pegados, Telegram los funde en uno solo.
+    return "\n\n".join(f"<pre>{html.escape(b)}</pre>" for b in bloques if b)
 
 async def enviar_reporte(tipo: str = "semanal", solo_a: int = None):
     """Reporte SIMPLE a Telegram (a ambos o a uno). Lenguaje natural con fallback."""
@@ -6122,11 +6126,11 @@ Datos reales (NO inventes nada que no esté aquí):
 El total, la comparativa, las categorías y las tarjetas YA van en tablas aparte, encima de tu texto.
 Escribe solo 2 frases de prosa (nada de renglones «etiqueta  $monto»): un saludo con la comparativa vs la semana anterior, y 1 observación
 concreta basada en los datos (no genérica). 1 emoji al final.
-PROHIBIDO: listas, bullets, tablas («| a | b |»), negritas y repetir el desglose.
+PROHIBIDO: listas, bullets, tablas («| a | b |»), negritas, renglones «Etiqueta: $monto» y repetir el total, el periodo anterior, la diferencia o el desglose.
 Usa $ con separador de miles. No menciones datos que no aparezcan arriba."""
             texto = _limpiar_tablas_md(await asyncio.to_thread(groq_completar, prompt, 450))
-        texto = (f"<b>📊 {html.escape(d['titulo'])}</b>\n" + _bloques_reporte(d, cats, tarjetas_ord)
-                 + (f"\n{html.escape(texto.strip())}" if texto else ""))
+        texto = (f"<b>📊 {html.escape(d['titulo'])}</b>\n\n" + _bloques_reporte(d, cats, tarjetas_ord)
+                 + (f"\n\n{html.escape(texto.strip())}" if texto else ""))
 
     destinos = [solo_a] if solo_a else list(USUARIOS_AUTORIZADOS)
     for uid in destinos:

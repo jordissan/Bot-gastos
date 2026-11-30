@@ -4,6 +4,12 @@
 
 ---
 
+## Varios bloques de código salen fundidos en uno (resuelto v28.13.3)
+
+**Síntoma:** el reporte muestra un solo bloque y los títulos pegados al renglón anterior («▲$4,389Categoría»).
+**Causa:** `<pre>…</pre><pre>…</pre>` sin nada entre ellos: Telegram une las entidades contiguas.
+**Solución:** siempre un renglón vacío (`\n\n`) entre bloques `<pre>`.
+
 ## Corrección escrita a un ticket por foto edita OTRO gasto (resuelto v28.13.2)
 
 **Síntoma:** con el preview del ticket esperando Confirmar, «cambia la categoría a restaurantes» muestra «Propuesta de cambio» de un gasto anterior (otro concepto, tarjeta, fecha), o el bot dice «Listo» sin cambiar nada.
