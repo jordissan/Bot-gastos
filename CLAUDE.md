@@ -15,7 +15,7 @@
 
 Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Notion como fuente de verdad. Entiende lenguaje natural (texto y voz), lee tickets por foto, responde preguntas sobre finanzas y manda reportes automáticos. Corre 24/7 en Render.com con Docker.
 
-**Versión actual:** 28.13.3
+**Versión actual:** 28.14.0
 **Esquema:** `MAJOR` = nuevo dominio/capacidad estructural · `MINOR` = feature individual · `PATCH` = fix o ajuste
 
 ---
@@ -222,6 +222,7 @@ MSIs con formato `"Concepto X/Total"` (ej. `"MacBook Pro 4/18"`).
 - **Corregir el ticket antes de confirmar** (v28.13.2): mientras el preview espera, el texto o la voz caen en `conv_foto` (`handle_foto_texto` / `handle_foto_voz` → `_foto_texto`) y editan SOLO el ticket pendiente con `_editar_gasto_local`: «solo cambia la categoría a restaurantes» toca subcategoría y presupuesto, nada más. `_categoria_en_texto` lo resuelve sin Groq; con números o frases más libres decide el clasificador (`edicion`). Una consulta se contesta y el ticket sigue esperando. Tras `FOTO_PENDIENTE_SEG` (30 min) el ticket deja de atrapar mensajes. Antes el texto se iba a `conv_gasto` y editaba el último gasto guardado (otro gasto).
 - El desglose se muestra en Telegram como **cita desplegable** (`<blockquote expandable>`, HTML): colapsado ~3 líneas, se abre y cierra con un toque. Aparece en el preview, en la confirmación y en el aviso a la pareja (`msg_gasto_html` + `_desglose_html`, hasta 60 artículos).
 - Fallback a Google Vision si Groq falla.
+- **Foto del ticket en Notion** (v28.14.0): al confirmar, la foto se guarda como imagen al final de la página del gasto (después de la tabla de productos). `comprimir_ticket` la pasa a gris + autocontraste + WebP (`TICKET_CALIDAD`=45, lado largo ≤ `TICKET_LADO_MAX`, sin agrandar): ~20–30 KB en vez de ~150 KB. Se comprime al recibir la foto (`user_data["foto_ticket"]`) y se sube con la File Upload API de Notion (`subir_archivo_notion` → `guardar_ticket_notion`). Si falla, el gasto se guarda igual y avisa. Sin Pillow sube el JPEG original. No usa propiedad «Ticket» en la base (sería cambio de estructura).
 
 ### 7. Editar y borrar
 

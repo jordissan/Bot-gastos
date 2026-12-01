@@ -5,6 +5,12 @@
 
 ---
 
+## Foto del ticket en Notion (v28.14.0)
+
+- [ ] Manda foto de un ticket → Confirmar → abre «Ver en Notion»: abajo de la tabla de productos está la foto en gris con pie «Ticket · N KB» (≈20–40 KB).
+- [ ] Haz zoom a la foto en el iPhone: se leen los productos, precios y el total.
+- [ ] Cancelar un ticket no sube nada.
+
 ## Corregir ticket antes de confirmar (v28.13.2)
 
 - [ ] Manda foto de un ticket y, antes de tocar Confirmar, escribe «solo cambia la categoría a restaurantes» → nuevo preview con «✏️ Cambié: categoría → Restaurantes, presupuesto → Restaurantes»; concepto, monto, fecha y tarjeta iguales. Confirmar guarda el ticket corregido.

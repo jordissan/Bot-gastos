@@ -985,3 +985,53 @@ def test_limpiar_datos_sueltos():
     txt = ("Total esta semana: $4,455 22 gastos\nPeriodo anterior: $66 Diferencia: $+4,389\n\n"
            "¡Esta semana gastamos $4,389 más que la anterior! HEYB25 concentra el 74 % del total. 😊")
     assert bot._limpiar_tablas_md(txt) == "¡Esta semana gastamos $4,389 más que la anterior! HEYB25 concentra el 74 % del total. 😊"
+
+
+# ── v28.14.0: foto del ticket comprimida y guardada en la página del gasto ──
+def _foto_ticket_jpg():
+    import io
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (600, 1280), (235, 228, 215))
+    d = ImageDraw.Draw(im)
+    for i in range(40):
+        d.text((40, 30 + i * 30), f"PRODUCTO {i:02d}      $ {i * 3.5:7.2f}", fill=(60, 60, 60))
+    b = io.BytesIO(); im.save(b, "JPEG", quality=90)
+    return b.getvalue()
+
+def test_comprimir_ticket_webp_gris_y_mas_ligero():
+    import io
+    from PIL import Image
+    orig = _foto_ticket_jpg()
+    datos, nombre, mime = bot.comprimir_ticket(orig)
+    assert (nombre, mime) == ("ticket.webp", "image/webp")
+    assert len(datos) < len(orig) / 2
+    im = Image.open(io.BytesIO(datos))
+    assert im.size == (600, 1280)   # no se reescala hacia arriba ni se recorta (WebP decodifica gris como RGB)
+
+def test_comprimir_ticket_basura_devuelve_original():
+    datos, nombre, mime = bot.comprimir_ticket(b"no es imagen")
+    assert (datos, nombre, mime) == (b"no es imagen", "ticket.jpg", "image/jpeg")
+
+def test_guardar_ticket_notion_sube_y_pega_imagen():
+    from types import SimpleNamespace
+    llamadas = []
+    def fake(method, url, **kw):
+        llamadas.append((method, url, kw))
+        if url.endswith("/file_uploads"):
+            return SimpleNamespace(status_code=200, json=lambda: {"id": "fu1"}, text="")
+        if url.endswith("/send"):
+            return SimpleNamespace(status_code=200, json=lambda: {"status": "uploaded"}, text="")
+        return SimpleNamespace(status_code=200, json=lambda: {}, text="")
+    viejo = bot.notion_request
+    bot.notion_request = fake
+    try:
+        ok, err = bot.guardar_ticket_notion("pag1", (b"x" * 2048, "ticket.webp", "image/webp"))
+    finally:
+        bot.notion_request = viejo
+    assert ok and not err
+    send = llamadas[1][2]
+    assert "Content-Type" not in send["headers"] and send["files"]["file"][2] == "image/webp"
+    m, url, kw = llamadas[2]
+    assert (m, url.endswith("/blocks/pag1/children")) == ("PATCH", True)
+    img = kw["json"]["children"][0]["image"]
+    assert img["file_upload"]["id"] == "fu1" and img["type"] == "file_upload"

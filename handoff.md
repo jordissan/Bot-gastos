@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-01 — v28.14.0: la foto del ticket se guarda en Notion
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-ca1k3n` → PR a main |
+| Tests | 134 passed |
+| Deploy | Auto Deploy de Render al hacer merge (instala Pillow: el build tarda un poco más) |
+
+**Qué cambió:** al confirmar un ticket por foto, la foto queda como imagen dentro de la página del gasto en Notion, abajo de la tabla de productos, con pie «Ticket · N KB». Se comprime a gris + autocontraste + WebP calidad 45: ~20–30 KB por ticket. Nueva dependencia: `Pillow`.
+
+**Verificar:** caso «Foto del ticket en Notion» de `docs/TESTING.md`. Si la letra de un ticket deslavado no se lee, subir `TICKET_CALIDAD` en `config.py` (50–60).
+
+**Pendiente (requiere ok de Jordi):** propiedad tipo Archivo «Ticket» en la base Gastos para ver la foto en vistas de galería. Es cambio de estructura; hoy no hace falta.
+
+---
+
 ## 2026-11-30 — v28.13.3: bloques del reporte separados
 
 | Item | Estado |

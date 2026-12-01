@@ -10,6 +10,15 @@
 
 ---
 
+## 2026-12-01 — Foto del ticket en la página del gasto (v28.14.0)
+
+- Pedido de Jordi: guardar la foto del ticket en Notion, lo más ligera posible sin perder legibilidad.
+- Se pega como bloque de imagen en la página (no como propiedad «Ticket»): agregar una propiedad a Gastos es cambio de estructura y el Manual pide el ok de Jordi. Si la quiere para vistas de galería, se agrega después.
+- Compresión: gris + autocontraste + WebP calidad 45, sin reescalar (Telegram ya manda ≤1280 px; bajar a 1000 ahorra poco y achica la letra de tickets largos). En pruebas: JPEG de Telegram ~110 KB → ~20–25 KB, legible; calidad 35 aún se lee. JPEG calidad 60 en gris pesa el doble que WebP. El autocontraste sube un poco el peso (amplifica ruido) pero rescata tinta térmica deslavada; se queda.
+- Se comprime al recibir la foto (no al confirmar) para no guardar la foto original en RAM.
+
+---
+
 ## 2026-11-30 — Corregir un ticket antes de confirmarlo (v28.13.2)
 
 - Un ticket por foto no es «el último gasto» hasta que se confirma; las correcciones escritas mientras espera son del ticket. Se aplican solo los campos que el usuario nombra («solo la categoría» = subcategoría + presupuesto).
