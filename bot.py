@@ -1,5 +1,5 @@
 from __future__ import annotations  # anotaciones lazy — permite correr tests en Python 3.9 local
-import os, re, html, datetime, requests, threading, unicodedata, json, logging, time, base64, zoneinfo, asyncio
+import io, os, re, html, datetime, requests, threading, unicodedata, json, logging, time, base64, zoneinfo, asyncio
 from difflib import SequenceMatcher
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -22,7 +22,7 @@ from config import (
     NOTION_HISTORIAL_ID, NOTION_METAS_ID, NOTION_T_DEFAULT, NOTION_T_LONG, NOTION_T_SHORT, PR,
     PRUEBA_GASTO, PR_EMOJI, PR_INV, REGLAS_CONCEPTO, RENDER_EXTERNAL_URL, REPORTE_EMAIL,
     RESEND_API_KEY, SC, SC_EMOJI, SC_INV, SHORTCUT_SECRET, SUBCAT_PRESUPUESTO,
-    TARJETAS_VALIDAS, TARJETA_DEFAULT, TARJETA_DEFAULT_POR_DIA, TARJETA_EMOJI, DIA_INICIO_CICLO, TELEGRAM_TOKEN, USUARIOS_AUTORIZADOS, USUARIOS_NOMBRES,
+    TARJETAS_VALIDAS, TARJETA_DEFAULT, TICKET_CALIDAD, TICKET_LADO_MAX, TARJETA_DEFAULT_POR_DIA, TARJETA_EMOJI, DIA_INICIO_CICLO, TELEGRAM_TOKEN, USUARIOS_AUTORIZADOS, USUARIOS_NOMBRES,
     USUARIOS_NOTIFICAR, WEBHOOK_SECRET
 )
 from notion_api import (
@@ -3591,6 +3591,61 @@ def _bloques_productos(productos):
         "table": {"table_width": 2, "has_column_header": True, "has_row_header": False, "children": filas},
     }]
 
+# ── FOTO DEL TICKET EN NOTION (v28.14.0) ────────────────────────────────────
+def comprimir_ticket(image_bytes: bytes):
+    """Foto del ticket → (bytes, nombre, mime) lo más ligera posible sin perder legibilidad:
+    escala de grises, autocontraste (aclara el papel y oscurece la tinta térmica deslavada)
+    y WebP. Una foto de Telegram de ~150 KB queda en ~20–30 KB. Sin Pillow o si algo falla,
+    devuelve la foto original (JPEG) para no perder el ticket."""
+    try:
+        from PIL import Image, ImageOps
+        img = Image.open(io.BytesIO(image_bytes))
+        img = ImageOps.exif_transpose(img).convert("L")
+        img = ImageOps.autocontrast(img, cutoff=1)
+        img.thumbnail((TICKET_LADO_MAX, TICKET_LADO_MAX))   # solo reduce, nunca agranda
+        buf = io.BytesIO()
+        img.save(buf, "WEBP", quality=TICKET_CALIDAD, method=6)
+        datos = buf.getvalue()
+        if datos and len(datos) < len(image_bytes):
+            return datos, "ticket.webp", "image/webp"
+    except Exception as e:
+        logger.warning(f"comprimir_ticket: {e}")
+    return bytes(image_bytes), "ticket.jpg", "image/jpeg"
+
+def subir_archivo_notion(datos: bytes, nombre: str, mime: str):
+    """File Upload API de Notion (single part, ≤5 MB en plan gratis). Devuelve el id o None."""
+    r = notion_request("POST", f"{NOTION_API_BASE}/file_uploads", headers=nh(),
+                       json={"filename": nombre, "content_type": mime}, timeout=NOTION_T_DEFAULT)
+    if not (r is not None and r.status_code == 200):
+        logger.error(f"file_uploads create: {r.status_code if r is not None else 'sin respuesta'} "
+                     f"{(r.text[:200] if r is not None else '')}")
+        return None
+    fid = r.json().get("id")
+    h = {k: v for k, v in nh().items() if k != "Content-Type"}   # multipart: requests pone el suyo
+    r = notion_request("POST", f"{NOTION_API_BASE}/file_uploads/{fid}/send", headers=h,
+                       files={"file": (nombre, datos, mime)}, timeout=NOTION_T_LONG)
+    if not (r is not None and r.status_code == 200 and r.json().get("status") == "uploaded"):
+        logger.error(f"file_uploads send: {r.status_code if r is not None else 'sin respuesta'} "
+                     f"{(r.text[:200] if r is not None else '')}")
+        return None
+    return fid
+
+def guardar_ticket_notion(page_id: str, foto: tuple):
+    """Sube la foto ya comprimida y la pega como imagen al final de la página del gasto.
+    foto = (bytes, nombre, mime) de comprimir_ticket. Devuelve (ok, error)."""
+    datos, nombre, mime = foto
+    fid = subir_archivo_notion(datos, nombre, mime)
+    if not fid:
+        return False, "no se pudo subir la foto"
+    bloque = {"object": "block", "type": "image",
+              "image": {"type": "file_upload", "file_upload": {"id": fid},
+                        "caption": [{"type": "text", "text": {"content": f"Ticket · {len(datos) // 1024} KB"}}]}}
+    r = notion_request("PATCH", f"{NOTION_API_BASE}/blocks/{page_id}/children", headers=nh(),
+                       json={"children": [bloque]}, timeout=NOTION_T_LONG)
+    if not (r is not None and r.status_code == 200):
+        return False, f"HTTP {r.status_code if r is not None else 0}: {(r.text[:200] if r is not None else '')}"
+    return True, ""
+
 # ── MENSAJES ─────────────────────────────────────────────────────────────────
 
 def msg_gasto(g, nombre=None, notion_id=None, header=None):
@@ -4162,6 +4217,7 @@ async def handle_foto(update, context):
         "productos": productos,
     }
     context.user_data["gasto_foto"] = gasto
+    context.user_data["foto_ticket"] = await asyncio.to_thread(comprimir_ticket, bytes(image_bytes))
     context.user_data["foto_msg"] = (msg_espera.chat_id, msg_espera.message_id)
     context.user_data["foto_ts"] = time.time()
     aviso = "\n⚠️ Categoría inferida." if not seguro else ""
@@ -4283,6 +4339,7 @@ async def callback_foto(update, context):
         await query.message.edit_text("❌ Registro cancelado.")
         return ConversationHandler.END
     gasto = context.user_data.pop("gasto_foto", None)
+    foto_ticket = context.user_data.pop("foto_ticket", None)
     if not gasto:
         await query.message.edit_text(
             "⚠️ El bot se reinició y perdió el ticket. Vuelve a enviar la foto para guardarlo.",
@@ -4325,13 +4382,20 @@ async def callback_foto(update, context):
                 tabla_err = f"HTTP {status}: {resp_text}" if status else resp_text
                 logger.error(f"Tabla no guardada (page {nid}): {tabla_err}")
 
+    # La foto va después de la tabla, así el desglose queda arriba al abrir la página.
+    if foto_ticket:
+        ok_foto, foto_err = await asyncio.to_thread(guardar_ticket_notion, nid, foto_ticket)
+        if not ok_foto:
+            logger.error(f"Foto del ticket no guardada (page {nid}): {foto_err}")
+            tabla_err = (tabla_err + "\n" if tabla_err else "") + f"Foto del ticket: {foto_err}"
+
     await query.message.edit_text(
         msg_gasto_html(gasto, notion_id=nid, productos=productos), parse_mode="HTML"
     )
     if tabla_err:
         await context.bot.send_message(
             chat_id=query.message.chat_id,
-            text=f"⚠️ Desglose no guardado en Notion.\nError: {tabla_err[:300]}"
+            text=f"⚠️ Algo del ticket no se guardó en Notion.\nError: {tabla_err[:300]}"
         )
     nombre = USUARIOS_NOMBRES.get(uid, "Alguien")
     await notificar_pareja(context, uid,

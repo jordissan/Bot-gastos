@@ -18,7 +18,7 @@ RENDER_EXTERNAL_URL   = os.environ.get("RENDER_EXTERNAL_URL", "")
 NOTION_BALANCE_ID     = os.environ.get("NOTION_BALANCE_ID", "")
 GROQ_API_KEY          = os.environ.get("GROQ_API_KEY", "")
 
-VERSION = "28.13.3"   # única fuente del número de versión (lo usa /diagnostico y el log de arranque)
+VERSION = "28.14.0"   # única fuente del número de versión (lo usa /diagnostico y el log de arranque)
 
 # ── Modelos de Groq ──────────────────────────────────────────────────────────
 # Groq RETIRA modelos sin previo aviso: en agosto/2026 murieron llama-3.3-70b-versatile
@@ -155,6 +155,11 @@ NOTION_API_BASE    = "https://api.notion.com/v1"
 NOTION_T_SHORT     = 5
 NOTION_T_DEFAULT   = 8
 NOTION_T_LONG      = 15
+
+# Foto del ticket que se guarda en la página del gasto (v28.14.0).
+# Gris + autocontraste + WebP: ~20–30 KB por ticket, legible. Sin reescalar hacia arriba.
+TICKET_LADO_MAX    = 1600   # px del lado largo (Telegram ya manda ≤1280)
+TICKET_CALIDAD     = 45     # WebP; 35 todavía se lee, 45 da margen para tickets térmicos deslavados
 
 MESES_ESP = {1:"ENE",2:"FEB",3:"MAR",4:"ABR",5:"MAY",6:"JUN",7:"JUL",8:"AGO",9:"SEP",10:"OCT",11:"NOV",12:"DIC"}
 
