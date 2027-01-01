@@ -15,7 +15,7 @@
 
 Bot de Telegram personal de Jordi y Nane para registrar gastos, conectado a Notion como fuente de verdad. Entiende lenguaje natural (texto y voz), lee tickets por foto, responde preguntas sobre finanzas y manda reportes automáticos. Corre 24/7 en Render.com con Docker.
 
-**Versión actual:** 28.14.0
+**Versión actual:** 28.14.1
 **Esquema:** `MAJOR` = nuevo dominio/capacidad estructural · `MINOR` = feature individual · `PATCH` = fix o ajuste
 
 ---
@@ -388,6 +388,7 @@ Total                   $2,131
 6. **gastos_raw:** máximo 20 resultados, ordenados por monto desc.
 7. **parse_mode="Markdown":** usar solo cuando el mensaje incluya deep links o negritas.
 8. **conv_foto antes que conv_gasto:** si se invierte, las fotos caen en el handler de texto.
+8b. **Mensajes durante una caída** (v28.14.1): `setup_webhook` usa `drop_pending_updates=False`, así que al volver se procesa lo que Telegram guardó (máx. 24 h). `_update_repetido` descarta reintentos con el mismo `update_id`. Un gasto sin fecha toma la fecha en que se procesa, no en la que se mandó.
 9. **Fallback silencioso:** sin `GROQ_API_KEY` el bot usa el parser clásico — nunca se rompe.
 10. **Anti-alucinación en `prompt_resp`:** incluye REGLA CRÍTICA explícita prohibiendo usar datos de turnos anteriores o inventar meses.
 
@@ -398,7 +399,7 @@ Total                   $2,131
 Render está configurado con **Auto Deploy** desde GitHub. Cada push a `main` dispara un deploy automático — no hay acción manual en Render.
 
 **Flujo completo:**
-1. Borrar webhook antes del push: `https://api.telegram.org/bot{TOKEN}/deleteWebhook?drop_pending_updates=true`
+1. Borrar webhook antes del push: `https://api.telegram.org/bot{TOKEN}/deleteWebhook?drop_pending_updates=false`
 2. Push a `main` → Render detecta el cambio y despliega automáticamente.
 3. Verificar en logs de Render: `[APScheduler] Scheduler iniciado.`
 

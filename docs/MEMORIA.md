@@ -10,6 +10,13 @@
 
 ---
 
+## 2026-12-31 — No perder mensajes tras una caída (v28.14.1)
+
+- El 31-dic el servicio estuvo 5 h 20 min en 503 (también 17 h el 14-dic). Volvió con una visita directa a la URL. Causa probable, sin confirmar en logs: Render lo durmió y los pings de UptimeRobot no lo despertaron. No fue la cuota de 750 h: un servicio usa máx. 744 al mes.
+- Al arrancar, el bot borraba los mensajes pendientes. Con ok de Jordi ahora se procesan. Como Telegram reintenta, se agregó un filtro por `update_id` para no duplicar gastos.
+
+---
+
 ## 2026-12-01 — Foto del ticket en la página del gasto (v28.14.0)
 
 - Pedido de Jordi: guardar la foto del ticket en Notion, lo más ligera posible sin perder legibilidad.

@@ -5,6 +5,11 @@
 
 ---
 
+## Mensajes durante una caída (v28.14.1)
+
+- [ ] `/diagnostico` responde y muestra 28.14.1.
+- [ ] Después de una caída o reinicio, lo que se mandó mientras tanto se contesta y se registra una sola vez.
+
 ## Foto del ticket en Notion (v28.14.0)
 
 - [ ] Manda foto de un ticket → Confirmar → abre «Ver en Notion»: abajo de la tabla de productos está la foto en gris con pie «Ticket · N KB» (≈20–40 KB).

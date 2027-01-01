@@ -12,7 +12,7 @@ grep TELEGRAM_TOKEN /Users/jordi/Documents/Claude/Projects/Bot-gastos/.env
 ### 2. Borrar el webhook de Telegram
 Reemplaza `{TOKEN}` con el valor leído en el paso anterior:
 ```bash
-curl -s "https://api.telegram.org/bot{TOKEN}/deleteWebhook?drop_pending_updates=true"
+curl -s "https://api.telegram.org/bot{TOKEN}/deleteWebhook?drop_pending_updates=false"
 ```
 Confirmar que la respuesta incluye `"ok":true`.
 
