@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-12-31 — v28.14.1: no perder mensajes tras una caída
+
+| Item | Estado |
+|------|--------|
+| Branch | `claude/project-thread-07db8j` → PR a main |
+| Deploy | Auto Deploy de Render al hacer merge |
+
+**Qué cambió:** al arrancar, el bot ya no descarta los mensajes pendientes de Telegram, y filtra reintentos por `update_id`. Los pasos de deploy usan `drop_pending_updates=false`.
+
+**Verificar:** `/diagnostico` → 28.14.1.
+
+**Pendiente:** si se repite el 503, abrir la URL del bot para despertarlo y revisar los Events/Logs de Render para confirmar la causa.
+
+---
+
 ## 2026-12-01 — v28.14.0: la foto del ticket se guarda en Notion
 
 | Item | Estado |

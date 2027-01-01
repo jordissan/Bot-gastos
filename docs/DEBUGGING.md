@@ -51,7 +51,7 @@ https://api.telegram.org/bot{TOKEN}/getWebhookInfo
 ```
 
 **Solución:**
-1. Borrar webhook: `https://api.telegram.org/bot{TOKEN}/deleteWebhook?drop_pending_updates=true`
+1. Borrar webhook: `https://api.telegram.org/bot{TOKEN}/deleteWebhook?drop_pending_updates=false`
 2. Push cualquier cambio a `main` en GitHub → Render hace **Auto Deploy** automáticamente.
 3. El bot se autoconfigura el webhook al arrancar.
 

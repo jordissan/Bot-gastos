@@ -6468,6 +6468,24 @@ def get_app():
     global _ptb_app
     return _ptb_app
 
+# Telegram reintenta un update si no recibe respuesta a tiempo (típico al despertar
+# de una caída). Se recuerdan los últimos update_id para no registrar dos veces.
+_updates_vistos: dict = {}
+_updates_lock = threading.Lock()
+UPDATES_VISTOS_MAX = 500
+
+def _update_repetido(update_id) -> bool:
+    """True si ese update_id ya llegó; si es nuevo, lo marca como visto."""
+    if update_id is None:
+        return False
+    with _updates_lock:
+        if update_id in _updates_vistos:
+            return True
+        _updates_vistos[update_id] = True
+        while len(_updates_vistos) > UPDATES_VISTOS_MAX:
+            _updates_vistos.pop(next(iter(_updates_vistos)))
+        return False
+
 class WebhookHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         import asyncio
@@ -6570,7 +6588,7 @@ class WebhookHandler(BaseHTTPRequestHandler):
                     self.send_response(403); self.end_headers(); return
             update_data = json.loads(body.decode("utf-8"))
             app = get_app()
-            if app:
+            if app and not _update_repetido(update_data.get("update_id")):
                 update = Update.de_json(update_data, app.bot)
                 asyncio.run_coroutine_threadsafe(
                     app.process_update(update),
@@ -6607,7 +6625,9 @@ async def error_handler(update, context):
 
 async def setup_webhook(app):
     webhook_url = f"{RENDER_EXTERNAL_URL}/webhook"
-    params = {"url": webhook_url, "drop_pending_updates": True}
+    # False: lo que se mandó mientras el bot estaba caído se procesa al volver
+    # (Telegram lo guarda hasta 24 h). Con True se perdían esos gastos.
+    params = {"url": webhook_url, "drop_pending_updates": False}
     if WEBHOOK_SECRET:
         params["secret_token"] = WEBHOOK_SECRET
     await app.bot.set_webhook(**params)

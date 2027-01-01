@@ -1035,3 +1035,29 @@ def test_guardar_ticket_notion_sube_y_pega_imagen():
     assert (m, url.endswith("/blocks/pag1/children")) == ("PATCH", True)
     img = kw["json"]["children"][0]["image"]
     assert img["file_upload"]["id"] == "fu1" and img["type"] == "file_upload"
+
+
+# ── v28.14.1: no perder ni duplicar mensajes tras una caída ──
+
+class TestMensajesTrasCaida:
+    def test_arranque_conserva_pendientes(self):
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock
+        app = MagicMock()
+        app.bot = AsyncMock()
+        asyncio.run(bot.setup_webhook(app))
+        assert app.bot.set_webhook.call_args.kwargs["drop_pending_updates"] is False
+
+    def test_reintento_no_se_procesa_dos_veces(self, monkeypatch):
+        monkeypatch.setattr(bot, "_updates_vistos", {})
+        assert bot._update_repetido(10) is False
+        assert bot._update_repetido(10) is True
+        assert bot._update_repetido(11) is False
+        assert bot._update_repetido(None) is False
+
+    def test_memoria_de_updates_acotada(self, monkeypatch):
+        monkeypatch.setattr(bot, "_updates_vistos", {})
+        for i in range(bot.UPDATES_VISTOS_MAX + 5):
+            bot._update_repetido(i)
+        assert len(bot._updates_vistos) == bot.UPDATES_VISTOS_MAX
+        assert bot._update_repetido(bot.UPDATES_VISTOS_MAX + 4) is True
